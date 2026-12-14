@@ -34,11 +34,11 @@ test('最近产物按报告时间选择完整构建，忽略准备区并指出�
   assert.doesNotMatch(logs.join('\n'), /OLD|PENDING|build-ZZZ/);
 });
 
-test('批量选择与当前 Target 独立，取消时不安装工具，逐个报告每个 Target 的错误', async t => {
+test('批量选择与当前实例独立，取消时不安装工具，逐个报告每个实例的错误', async t => {
   const temp = await fs.mkdtempDisposable(path.join(await fs.realpath(os.tmpdir()), 'Packsmith 批量-'));
   t.after(() => temp.remove());
   const logs = [], errors = [];
-  const actions = ['检查多个 Target', '构建当前 Target', null, '检查多个 Target'];
+  const actions = ['检查多个实例', '构建当前实例', null, '检查多个实例'];
   let targetRequests = 0;
   const ui = { choose: (_, labels) => {
     const action = actions.shift();

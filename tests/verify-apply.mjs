@@ -57,7 +57,7 @@ export async function verifyApprovedFeature(root, target, other, cli, reviewFrom
     .join('\n').split(/\r?\n/).filter(Boolean).sort();
   assert.deepEqual(status(), []);
   const applying = (...extra) => cli('apply', '--prepared', id, ...extra);
-  assert.throws(() => applying('--target', other.id), /Target/);
+  assert.throws(() => applying('--target', other.id), /实例/);
   await put(game + '/' + recipe, code + '// later edit\n');
   assert.throws(() => applying('--target', target.id), /变化|重新采集|哈希|SHA/);
   assert.deepEqual(status(), []);
@@ -143,5 +143,5 @@ export async function verifyApprovedFeature(root, target, other, cli, reviewFrom
     const archived = (artifact.kind === 'modrinth' ? 'overrides/' : '') + visual;
     assert.equal(Buffer.from(archive[archived]).toString('utf8'), '{"enabled":true}\n');
   }
-  console.log('无提案时，按文件采纳的配置已写入正式 Target，并进入 MRPACK 和服务端 ZIP。');
+  console.log('无提案时，按文件采纳的配置已写入正式实例，并进入 MRPACK 和服务端 ZIP。');
 }

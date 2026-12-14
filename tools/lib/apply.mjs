@@ -23,7 +23,7 @@ export async function readProposalFeatures(root, scanId, target) {
     throw error;
   }
   if (proposal?.schema !== 1 || proposal.scanId !== scanId || proposal.target !== target.id) {
-    return { reason: '已有提案与本次采集或 Target 不符，请按当前审查更新 proposal.json' };
+    return { reason: '已有提案与本次采集或实例不符，请按当前审查更新 proposal.json' };
   }
   if (!Array.isArray(proposal.features) || !proposal.features.length) {
     return { reason: '当前 proposal.json 缺少可选择的功能，请先补充提案' };
@@ -68,7 +68,7 @@ async function checkBaseline(root, context, operations) {
   const { manifest, review, target } = context;
   const info = await inspectTarget(root, target);
   if (info.hashes['pakku.json'] !== review.target.configSha256 || info.hashes['pakku-lock.json'] !== review.target.lockSha256) {
-    throw new Error('Target 的 Pakku 配置或锁文件在审查后已变化，请重新审查');
+    throw new Error('实例的 Pakku 配置或锁文件在审查后已变化，请重新审查');
   }
   const compare = createTargetComparison(info, target);
   const candidates = new Map(manifest.items.map(item => [item.path, item]));
@@ -109,7 +109,7 @@ async function recordDiff(record, original, staged, operations, source) {
     if (!allowed.has(name)) throw new Error('准备过程中还改动了未选定的文件：' + name);
     const relative = path.relative(source, path.resolve(original.dir, name));
     if (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) {
-      throw new Error('写入路径位于采集实例内：' + name);
+      throw new Error('写入路径位于采集实机内：' + name);
     }
     if (before !== null) await copyChecked(original.dir, beforeDir, name, before);
     if (after !== null) await copyChecked(staged.dir, afterDir, name, after);
@@ -201,7 +201,7 @@ export async function applyPrepared(root, target, id) {
   const raw = await fs.readFile(await safePath(directory, 'plan.json'));
   if (sha256(raw) !== id) throw new Error('预览内容已变化，请重新准备');
   const plan = JSON.parse(raw.toString('utf8'));
-  if (plan.schema !== 1 || !isDeepStrictEqual(plan.target, target)) throw new Error('这个预览属于不同的 Target 定义');
+  if (plan.schema !== 1 || !isDeepStrictEqual(plan.target, target)) throw new Error('这个预览属于不同的实例定义');
   if (sha256(await fs.readFile(await safePath(directory, 'changes.diff'))) !== plan.diffSha256) throw new Error('预览差异已变化，请重新准备');
   const operations = selectedOperations(plan.features);
   const verified = async () => {

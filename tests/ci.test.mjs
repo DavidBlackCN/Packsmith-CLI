@@ -51,7 +51,7 @@ async function fixture(t) {
   return { root, git, put, commit, first: commit() };
 }
 
-test('push 只看本次提交范围；跨 Target 移动选两包，随后的文档 push 不触发预览', async t => {
+test('push 只看本次提交范围；跨实例移动选两包，随后的文档 push 不触发预览', async t => {
   const f = await fixture(t);
   await f.put('packs/a/中文文件.md', 'one');
   const added = f.commit();

@@ -51,7 +51,7 @@ test('发布所选增改删，重复执行已应用的清单直接返回', async
   assert.deepEqual(await f.publish(() => assert.fail('重复执行不应重新发布')), { alreadyApplied: true });
 });
 
-test('全体预检拒绝已变动的候选、部分已发布的 Target 和回调期间的并发编辑', async t => {
+test('全体预检拒绝已变动的候选、部分已发布的实例和回调期间的并发编辑', async t => {
   const f = await fixture(t);
   await put(f.stage, f.changes[2].path, 'tampered');
   await assert.rejects(f.publish(), /批准哈希/);
@@ -66,7 +66,7 @@ test('全体预检拒绝已变动的候选、部分已发布的 Target 和回调
   assert.equal(await f.read('config/remove.toml'), 'manual edit');
 });
 
-test('发布持锁时拒绝第二次发布；审核回调失败不动 Target', async t => {
+test('发布持锁时拒绝第二次发布；审核回调失败不动实例', async t => {
   const f = await fixture(t);
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();

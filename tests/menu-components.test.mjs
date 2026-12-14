@@ -9,7 +9,7 @@ const choices = [
   { index: 3, text: '附加资源包' },
 ];
 const view = (changes = {}) => renderSelection({ title: '选择要预览的功能', section: 'FEATURE SELECTION',
-  context: 'Target fabric-1.21', options: choices, columns: 92, rows: 24, ...changes });
+  context: '实例 fabric-1.21', options: choices, columns: 92, rows: 24, ...changes });
 
 test('单选页固定列表位置，详情跟随焦点，纯文字列表使用整行', () => {
   const first = view();
@@ -23,6 +23,17 @@ test('单选页固定列表位置，详情跟随焦点，纯文字列表使用�
   const plain = view({ options: choices.slice(-1) });
   assert.match(plain, /▌ \[4\] +附加资源包/);
   assert.doesNotMatch(plain, /╭─ 详情|公共文件|客户端文件/);
+});
+
+test('过期提示仅在相应页面显示，窄屏可读，纯文本终端保留提示', () => {
+  const notice = '实例锁文件已变化，请重新对照。可沿用本次实机采集。';
+  for (const ascii of [true, false]) {
+    const page = view({ notice, columns: 44, ascii, color: !ascii });
+    const text = stripVTControlCharacters(page);
+    assert.ok(text.replace(/\s/g, '').includes('!' + notice));
+    assert.ok(text.split('\n').every(line => width(line) < 44));
+    assert.doesNotMatch(view({ ascii }), /锁文件已变化/);
+  }
 });
 
 test('多选中的焦点、已勾选的原编号和总数各自独立', () => {
@@ -60,22 +71,22 @@ test('长列表的键盘窗口围绕焦点，长路径在窄屏详情中完整�
 test('确认按默认否排列，警告、完整预览 ID 和实际目标路径在短屏上仍可读', () => {
   const id = 'e37c09fa'.repeat(8);
   const target = 'packs/我的整合包' + '/服务器配置'.repeat(8);
-  const confirm = { facts: [['Target', 'fabric-example'], ['Preview ID', id], ['写入目标', target]],
-    warning: '确认后将修改 Target。' };
+  const confirm = { facts: [['实例', 'fabric-example'], ['Preview ID', id], ['写入目标', target]],
+    warning: '确认后将修改实例。' };
   const options = [{ index: 0, text: '否，返回' }, { index: 1, text: '是，写入并构建' }];
   for (const columns of [100, 80, 44]) {
     const page = view({ section: 'APPLY', options, confirm, columns, rows: 12, color: true });
     const plain = stripVTControlCharacters(page);
     assert.match(plain, /▌ \[1\] +否，返回/);
-    assert.match(page, /\x1b\[1;33m! 确认后将修改 Target。/);
-    assert.ok(plain.replace(/\n +/g, '').includes(target));
-    assert.ok(plain.replace(/\n +/g, '').includes(id));
+    assert.match(page, /\x1b\[1;38;5;211m! 确认后将修改实例。/);
+    assert.ok(plain.replace(/ *\n +/g, '').includes(target));
+    assert.ok(plain.replace(/ *\n +/g, '').includes(id));
     if (columns >= 80) assert.ok(plain.includes(id), '能容下的 ID 保持在同一行');
     assert.match(plain, /y \/ 是 \+ Enter/);
     assert.doesNotMatch(plain, /Space|筛选|…/);
     for (const line of plain.split('\n')) assert.ok(width(line) < columns, line);
   }
-  assert.doesNotMatch(view({ options, confirm: {} }), /警告|修改 Target/);
+  assert.doesNotMatch(view({ options, confirm: {} }), /警告|修改实例/);
 });
 
 test('ASCII 编号模式列全选项及实际可用的快捷键', () => {

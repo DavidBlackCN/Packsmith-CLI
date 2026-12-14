@@ -87,11 +87,11 @@ export async function buildCiTarget(root, id, expectedCommit) {
   }
   const report = await readJson(await safePath(root, output + '/build-report.json'));
   if (report.schema !== 1 || report.git !== head || report.dirty !== false || report.targetId !== id || report.missing.length) {
-    throw new Error('构建报告中的提交、源文件状态、Target 或产物不符');
+    throw new Error('构建报告中的提交、源文件状态、实例或产物不符');
   }
   const kinds = report.artifacts.map(item => item.kind);
   if (kinds.length !== target.artifacts.length || target.artifacts.some(kind => !kinds.includes(kind))) {
-    throw new Error('构建产物类型与 Target 声明不一致');
+    throw new Error('构建产物类型与实例声明不一致');
   }
   const expected = new Set(['build-report.json', 'SHA256SUMS', ...report.artifacts.map(item => item.name)]);
   const entries = await fs.readdir(out, { withFileTypes: true });

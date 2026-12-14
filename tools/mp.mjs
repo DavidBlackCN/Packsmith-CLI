@@ -11,8 +11,8 @@ const help = `Packsmith ${pkg.version}   ·   packsmith <命令> [参数]
   packsmith --version          显示工具版本
   pnpm menu                    打开本地维护菜单
   pnpm bootstrap               安装并校验固定版本的 Pakku
-  pnpm targets                 列出已注册的 Target
-  pnpm intake "<游戏目录>" [--world <存档目录名>]  离线采集实例候选
+  pnpm targets                 列出已注册的实例
+  pnpm intake "<游戏目录>" [--world <存档目录名>]  离线采集实机候选
   pnpm review [--target <id>] [--offline]  对照当前采集与目标，识别 Mod 来源
   pnpm review --file "<游戏相对路径>" [--target <id>]  查看已对照的候选和正式文件文本
   pnpm preview --feature <功能ID> [--feature <功能ID>] [--target <id>]  预览所选功能的实际差异
@@ -78,7 +78,7 @@ async function main(args) {
     const preparing = command === 'preview';
     if (preparing && values.feature?.length) console.log(terminal().muted('正在 ' + field(target.id) + ' 的临时副本中准备预览。'));
     if (!preparing && values.prepared) {
-      console.log(terminal().muted('正在处理 Target ' + field(target.id) + ' 的已批准预览 ' + field(values.prepared)));
+      console.log(terminal().muted('正在处理实例 ' + field(target.id) + ' 的已批准预览 ' + field(values.prepared)));
     }
     const result = preparing ? await selection.prepareSelection(root, target, values.feature) : await selection.applyPrepared(root, target, values.prepared);
     printSelection(target, result, preparing, console.log, preparing ? result.id : values.prepared);
@@ -91,7 +91,7 @@ async function main(args) {
       return;
     }
     const { reviewIntake } = await import('./lib/review.mjs');
-    console.log(terminal().muted('正在对照当前采集与 Target ' + field(target.id) + '。'));
+    console.log(terminal().muted('正在对照当前采集与实例 ' + field(target.id) + '。'));
     const review = await reviewIntake(root, target, { offline: values.offline });
     printReview(target, review);
     console.log('下一步：告诉 AI 助手（如 Codex、DSH）想保留哪个功能，或编写 .intake/current/proposal.json。');
@@ -103,7 +103,7 @@ async function main(args) {
     return;
   }
   const { build } = await import('./lib/build.mjs');
-  console.log(terminal().muted('正在构建 Target ' + field(target.id) + '。'));
+  console.log(terminal().muted('正在构建实例 ' + field(target.id) + '。'));
   printBuild(target, await build(root, target));
 }
 

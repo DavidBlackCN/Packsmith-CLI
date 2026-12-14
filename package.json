@@ -1,6 +1,6 @@
 {
   "name": "@packsmith/cli",
-  "version": "3.0.0-dev.1",
+  "version": "3.0.0-dev.2",
   "description": "Minecraft 整合包采集、审查、工程维护与构建工具",
   "license": "CC0-1.0",
   "bin": {

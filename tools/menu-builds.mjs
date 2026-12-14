@@ -38,7 +38,7 @@ async function showLatest(root, target, ui) {
   }
   const report = await readJson(latest.report);
   if (report.targetId !== target.id || !Array.isArray(report.artifacts)) {
-    throw new Error('构建报告与 Target 不符或缺少产物列表：' + field(latest.report));
+    throw new Error('构建报告与实例不符或缺少产物列表：' + field(latest.report));
   }
   const out = path.dirname(latest.report);
   ui.status('info', target.id + ' 最近一次构建 · ' + field(report.version));
@@ -58,11 +58,11 @@ async function showLatest(root, target, ui) {
 }
 
 export async function buildsFromMenu(root, workspace, current, chooseTarget, ui, ensurePakku) {
-  const labels = ['检查当前 Target', '构建当前 Target', '查看最近构建产物'];
-  const descriptions = ['校验配置、锁文件和覆盖资源', '运行检查，构建并校验整合包', '列出当前 Target 最近一次构建的本地文件'];
+  const labels = ['检查当前实例', '构建当前实例', '查看最近构建产物'];
+  const descriptions = ['校验配置、锁文件和覆盖资源', '运行检查，构建并校验整合包', '列出当前实例最近一次构建的本地文件'];
   if (workspace.targets.length > 1) {
-    labels.push('检查多个 Target', '构建多个 Target');
-    descriptions.push('勾选要检查的工程，按 a 全选', '逐个构建所选工程，分别给出结果');
+    labels.push('检查多个实例', '构建多个实例');
+    descriptions.push('勾选要检查的实例，按 a 全选', '逐个构建所选实例，分别给出结果');
   }
   for (;;) {
     const action = await ui.choose(current ? '检查与构建 · ' + current.id : '检查与构建', labels,
@@ -78,7 +78,7 @@ export async function buildsFromMenu(root, workspace, current, chooseTarget, ui,
     }
     let selected = [];
     for (;;) {
-      selected = await ui.chooseMany('选择要' + (checking ? '检查' : '构建') + '的 Target',
+      selected = await ui.chooseMany('选择要' + (checking ? '检查' : '构建') + '的实例',
         workspace.targets.map(target => target.id), { section: 'SELECT TARGETS', initiallyChecked: selected,
           descriptions: workspace.targets.map(target => ({ detail: target.path, meta: ['产物  ' + target.artifacts.join('、')] })) });
       if (!selected?.length) break;

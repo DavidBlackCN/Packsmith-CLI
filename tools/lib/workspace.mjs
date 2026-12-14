@@ -63,24 +63,24 @@ export function validateWorkspace(workspace) {
   for (const target of workspace.targets) {
     if (!target || Object.keys(target).some(key => !['id', 'path', 'artifacts'].includes(key)) ||
         !isTargetId(target.id) || ids.has(target.id)) {
-      throw new Error('Target 定义无效或 ID 重复');
+      throw new Error('实例定义无效或 ID 重复');
     }
     ids.add(target.id);
     const relative = relativePath(target.path);
     const key = relative.toLowerCase();
     if (!relative.startsWith('packs/') || paths.some(other =>
       key === other || key.startsWith(other + '/') || other.startsWith(key + '/'))) {
-      throw new Error(`Target 路径重复、嵌套或不属于 packs/: ${relative}`);
+      throw new Error(`实例路径重复、嵌套或不属于 packs/: ${relative}`);
     }
     paths.push(key);
     if (!Array.isArray(target.artifacts) || !target.artifacts.length ||
         new Set(target.artifacts).size !== target.artifacts.length ||
         target.artifacts.some(kind => !['modrinth', 'curseforge', 'serverpack'].includes(kind))) {
-      throw new Error(`Target ${target.id} 的 artifacts 无效或重复`);
+      throw new Error(`实例 ${target.id} 的 artifacts 无效或重复`);
     }
   }
   if (workspace.defaultTarget !== undefined && !ids.has(workspace.defaultTarget)) {
-    throw new Error(`默认 Target 不存在: ${workspace.defaultTarget}`);
+    throw new Error(`默认实例不存在: ${workspace.defaultTarget}`);
   }
   return workspace;
 }
@@ -89,7 +89,7 @@ export async function loadWorkspace(root) {
   const workspace = validateWorkspace(await readJson(await safePath(root, 'workspace.json')));
   for (const target of workspace.targets) {
     const directory = await safePath(root, target.path);
-    if (!(await fs.stat(directory)).isDirectory()) throw new Error(`Target 不是目录: ${target.path}`);
+    if (!(await fs.stat(directory)).isDirectory()) throw new Error(`实例不是目录: ${target.path}`);
   }
   return workspace;
 }

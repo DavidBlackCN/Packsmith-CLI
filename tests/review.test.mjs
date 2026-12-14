@@ -98,7 +98,7 @@ test('空工程的 preview 和 review --file 提示所缺输入，退出时保�
   }
 });
 
-test('离线 CLI 逐 Target 对照：同声明异内容单列、精确命中 Pakku、同一采集保留重复路径', async t => {
+test('离线 CLI 逐实例对照：同声明异内容单列、精确命中 Pakku、同一采集保留重复路径', async t => {
   const { project, game, primary, alternate, cli, current } = await fixture(t);
   const beforeGame = await tree(game), beforePacks = await tree(path.join(project, 'packs'));
   const workspace = await fs.readFile(path.join(project, 'workspace.json'));
@@ -140,7 +140,7 @@ test('离线 CLI 逐 Target 对照：同声明异内容单列、精确命中 Pak
   assert.deepEqual(await readJson(current('manifest.json')), manifest);
 });
 
-test('review --file 按需显示已核验的文本与侧别，并拒绝把另一个 Target 当作当前依据', async t => {
+test('review --file 按需显示已核验的文本与侧别，并拒绝把另一个实例当作当前依据', async t => {
   const { project, game, primary, alternate, cli } = await fixture(t);
   await cli('intake', game);
   await cli('review', '--offline');
@@ -153,7 +153,7 @@ test('review --file 按需显示已核验的文本与侧别，并拒绝把另一
   const fromSnapshot = await read(script);
   assert.equal(fromSnapshot.instance.origin, 'snapshot');
   assert.equal(fromSnapshot.instance.text, 'throw Error("static text only");\n');
-  await assert.rejects(read(config, alternate), error => /其他 Target/.test(error.stderr));
+  await assert.rejects(read(config, alternate), error => /其他实例/.test(error.stderr));
   await put(game, config, 'bonus = 8\n');
   await assert.rejects(read(config), error => /SHA-256 已变化.*intake/.test(error.stderr));
   await put(game, config, 'bonus = 7\n');

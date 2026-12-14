@@ -18,7 +18,7 @@ async function temporaryRoot(t) {
   return root;
 }
 
-test('单 Target 自动选择，多 Target 要求默认或显式选择', async t => {
+test('单实例自动选择，多实例要求默认或显式选择', async t => {
   const root = await temporaryRoot(t);
   const fabric = { id: 'fabric', path: 'packs/Fabric 示例', artifacts: ['modrinth'] };
   const forge = { id: 'forge', path: 'packs/Forge 示例', artifacts: ['serverpack'] };
@@ -41,7 +41,7 @@ test('单 Target 自动选择，多 Target 要求默认或显式选择', async t
   await write({ targets: [fabric, { ...forge, path: fabric.path + '/nested' }] });
   await assert.rejects(loadWorkspace(root), /嵌套/);
   await write({ targets: [fabric], defaultTarget: 'missing' });
-  await assert.rejects(loadWorkspace(root), /默认 Target/);
+  await assert.rejects(loadWorkspace(root), /默认实例/);
 });
 
 test('工作目录和缓存目录中的链接不能将路径指向工作区以外', async t => {

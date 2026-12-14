@@ -22,11 +22,11 @@ async function collect(root, ui) {
         noLabel: '否，只采集游戏目录', yesLabel: '是，指定存档' });
       if (includeWorld === null) break;
       if (includeWorld) {
-        world = await ui.ask('存档目录名', { section: 'INTAKE', steps, context: '输入该实例 saves 下的文件夹名' });
+        world = await ui.ask('存档目录名', { section: 'INTAKE', steps, context: '输入该实机 saves 下的文件夹名' });
         if (!world) continue;
       }
       const { intakeKinds, runIntake } = await import('./lib/intake.mjs');
-      ui.status('progress', '正在采集实例…');
+      ui.status('progress', '正在采集实机…');
       printIntake(await runIntake(root, path.resolve(root, directory), { world: world || undefined }), intakeKinds, ui.write);
       return;
     }
@@ -73,7 +73,7 @@ async function commitStaged(root, ui) {
 
 export async function runMenu(root, ui) {
   let current;
-  // Intake and Git are still available when the Target configuration needs repair.
+  // Intake and Git are still available when the target configuration needs repair.
   const reportError = ui.error ?? ui.write;
   async function chooseTarget(workspace) {
     current = workspace.targets.find(target => target.id === current?.id);

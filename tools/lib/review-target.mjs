@@ -17,7 +17,8 @@ function lockComparison(lock) {
   const byHash = new Map();
   const byProject = new Map();
   for (const project of lock.projects ?? []) {
-    if (project.type !== 'MOD') continue;
+    const kind = { MOD: 'mod', RESOURCE_PACK: 'resourcepack', SHADER: 'shaderpack' }[project.type];
+    if (!kind) continue;
     const side = { BOTH: 'common', CLIENT: 'client', SERVER: 'server' }[project.side] ?? null;
     const files = (project.files ?? []).map(file => ({
       pakkuId: project.pakku_id,
@@ -32,7 +33,7 @@ function lockComparison(lock) {
     for (const file of files) {
       for (const algorithm of algorithms) {
         const hash = file.hashes[algorithm];
-        if (hash) append(byHash, algorithm + ':' + hash.toLowerCase(), file);
+        if (hash) append(byHash, kind + ':' + algorithm + ':' + hash.toLowerCase(), file);
       }
     }
     for (const platform of platforms) {
@@ -50,7 +51,7 @@ function lockComparison(lock) {
     const exact = new Map();
     for (const algorithm of algorithms) {
       if (!item[algorithm]) continue;
-      for (const file of byHash.get(algorithm + ':' + item[algorithm].toLowerCase()) ?? []) {
+      for (const file of byHash.get(item.kind + ':' + algorithm + ':' + item[algorithm].toLowerCase()) ?? []) {
         if (exact.has(file) || (file.size != null && file.size !== item.size)) continue;
         if (algorithms.some(key => file.hashes[key] && item[key] &&
             file.hashes[key].toLowerCase() !== item[key].toLowerCase())) continue;
@@ -108,16 +109,16 @@ export function createTargetComparison(info, target) {
         return { projectPath, side, reason };
       });
     }
-    if (item.kind === 'mod') {
+    if (item.kind === 'mod' || lockMatches.length) {
       if (lockMatches.length || platforms.some(platform => releases[platform]?.status === 'exact')) {
         return [{ projectPath: prefix + 'pakku-lock.json', side: null,
           reason: lockMatches.some(match => match.matchedBy !== 'project-id') ? 'Pakku 已锁定相同文件。' :
-            '由 Pakku 在 Target 副本中生成依赖差异，审查具体版本、侧别和连带依赖。' }];
+            '由 Pakku 在实例副本中生成依赖差异，审查具体版本、侧别和连带依赖。' }];
       }
       return [{ projectPath: null, side: null, reason: '待确认发布来源。若为本地 Mod，需先确定分发许可和侧别。' }];
     }
     if (item.path.startsWith('saves/')) {
-      return [{ projectPath: null, side: null, reason: '这是存档内的数据包。需由维护者确定 Target 的全局数据包加载位置。' }];
+      return [{ projectPath: null, side: null, reason: '这是存档内的数据包。需由维护者确定实例的全局数据包加载位置。' }];
     }
     const declared = directories.filter(({ rule }) => item.path.startsWith(rule + '/'));
     if (declared.length) {
@@ -125,8 +126,8 @@ export function createTargetComparison(info, target) {
         reason: `Pakku 已声明 ${rule}/ 为此侧别的覆盖目录。` }));
     }
     if (item.kind === 'config' || item.kind === 'datapack') {
-      const reason = item.kind === 'config' ? 'Target 未声明此配置目录，需先确认配置归属和分发侧别。' :
-        '需确认 Target 如何加载全局数据包，再选择分发位置。';
+      const reason = item.kind === 'config' ? '实例未声明此配置目录，需先确认配置归属和分发侧别。' :
+        '需确认实例如何加载全局数据包，再选择分发位置。';
       return [{ projectPath: null, side: null, reason }];
     }
     const client = ['resourcepack', 'shaderpack'].includes(item.kind) || item.path.startsWith('kubejs/client_scripts/');
@@ -146,7 +147,7 @@ export function createTargetComparison(info, target) {
       ...mapping, state: item.sha256 === mapping.sha256 ? 'same' : 'different',
       matchedBy: mapping.destination.toLowerCase() === gamePath ? 'path' : 'sha256',
     }));
-    const lockMatches = item.kind === 'mod' ? compareLock(item, releases) : [];
+    const lockMatches = compareLock(item, releases);
     const states = new Set(mappings.map(mapping => mapping.state));
     let status = states.size > 1 ? 'mixed' : mappings[0]?.state ?? 'unmapped';
     if (lockMatches.length) status = lockMatches[0].matchedBy === 'project-id' ? 'possible-replacement' : 'locked';

@@ -22,7 +22,7 @@ function literal(value) {
 
 function renderReport({ source, world, scannedAt, items, issues, stats }) {
   const lines = [
-    '# 实例采集报告', '',
+    '# 实机采集报告', '',
     `游戏目录 ${literal(source)}。扫描时间 ${literal(scannedAt)}。`,
     ...(world === undefined ? [] : [`包含存档 ${literal(world)} 的数据包。`]), '',
     `已计算 ${stats.filesHashed} 份文件的 SHA-256，读取 ${stats.bytesRead} 字节，用时 ${stats.elapsedMs} ms。`,

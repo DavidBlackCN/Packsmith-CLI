@@ -7,7 +7,7 @@ import { runIntake } from '../tools/lib/intake.mjs';
 import { runMenu } from '../tools/menu.mjs';
 import { reviewFromMenu } from '../tools/menu-review.mjs';
 
-test('多 Target 菜单记住当前选择，取消切换后仍使用原目标', async t => {
+test('多实例菜单记住当前选择，取消切换后仍使用原目标', async t => {
   const temp = await fs.mkdtempDisposable(path.join(os.tmpdir(), 'Packsmith targets '));
   t.after(() => temp.remove());
   const root = await fs.realpath(temp.path);
@@ -17,8 +17,8 @@ test('多 Target 菜单记住当前选择，取消切换后仍使用原目标', 
 
   const prompts = [];
   const homeTargets = [];
-  const actions = ['检查与构建', '查看最近构建产物', 'neo', '管理 Target', '切换当前 Target', null, null,
-    '检查与构建', null, '管理 Target', '切换当前 Target', 'fabric', null];
+  const actions = ['检查与构建', '查看最近构建产物', 'neo', '管理工程', '切换当前实例', null, null,
+    '检查与构建', null, '管理工程', '切换当前实例', 'fabric', null];
   await runMenu(root, {
     choose(title, labels, { home } = {}) {
       prompts.push(title);
@@ -48,7 +48,7 @@ test('离线审查只预览勾选项，拒绝应用保留原文件，也不会�
   const root = await fs.realpath(temp.path);
   const target = { id: 'fabric', path: 'packs/fabric', artifacts: ['modrinth'] };
   const pack = path.join(root, target.path);
-  const game = path.join(root, '游戏 实例');
+  const game = path.join(root, '游戏 实机');
   await fs.mkdir(path.join(pack, 'config'), { recursive: true });
   await fs.writeFile(path.join(pack, 'pakku.json'), JSON.stringify({ name: 'Menu', version: '1.0', overrides: ['config'] }));
   await fs.writeFile(path.join(pack, 'pakku-lock.json'), JSON.stringify({
@@ -101,7 +101,7 @@ test('离线审查只预览勾选项，拒绝应用保留原文件，也不会�
     confirm(_, { section, facts, noLabel, yesLabel, warning }) {
       assert.equal(section, 'APPLY');
       const data = Object.fromEntries(facts);
-      assert.equal(data.Target, 'fabric');
+      assert.equal(data.实例, 'fabric');
       assert.equal(data.写入目录, target.path);
       assert.equal(data.所选功能, '1 项');
       assert.equal(data.预览编号, /预览编号：([a-f0-9]{64})/.exec(output.join('\n'))[1]);
@@ -124,6 +124,6 @@ test('离线审查只预览勾选项，拒绝应用保留原文件，也不会�
   await save('other');
   visited.clear();
   output.length = 0;
-  await reviewFromMenu(root, target, { ...ui, chooseMany: () => assert.fail('其他 Target 的提案不可选') }, noInstall);
-  assert.match(output.join('\n'), /提案.*Target 不符/);
+  await reviewFromMenu(root, target, { ...ui, chooseMany: () => assert.fail('其他实例的提案不可选') }, noInstall);
+  assert.match(output.join('\n'), /提案.*实例不符/);
 });

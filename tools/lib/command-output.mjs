@@ -20,7 +20,7 @@ function countBy(items, key) {
 function heading(command, write, target) {
   const style = terminal();
   write(style.heading('PACKSMITH / ' + command));
-  if (target) write('Target：' + field(target.id) + '  ' + field(target.path));
+  if (target) write('实例：' + field(target.id) + '  ' + field(target.path));
   return style;
 }
 
@@ -34,10 +34,10 @@ export function printTargets(workspace, write = console.log) {
   heading('TARGETS', write);
   for (const target of workspace.targets) {
     let selection = '';
-    if (workspace.defaultTarget === target.id) selection = '  （已配置默认 Target）';
-    else if (workspace.targets.length === 1) selection = '  （唯一 Target，自动选中）';
+    if (workspace.defaultTarget === target.id) selection = '  （已配置默认实例）';
+    else if (workspace.targets.length === 1) selection = '  （唯一实例，自动选中）';
     write(field(target.id) + selection);
-    write('  工程：' + field(target.path));
+    write('  实例目录：' + field(target.path));
     write('  产物：' + target.artifacts.map(field).join(', '));
   }
   if (workspace.targets.length > 1 && !workspace.defaultTarget) write('运行目标命令时，请用 --target <id> 选择。');
@@ -46,7 +46,7 @@ export function printTargets(workspace, write = console.log) {
 export function printIntake(manifest, kinds, write = console.log) {
   const style = heading('INTAKE', write);
   const { items, issues, stats } = manifest;
-  write('实例：' + field(manifest.source));
+  write('实机：' + field(manifest.source));
   if (manifest.world !== undefined) write('存档：' + field(manifest.world));
   write('已记录候选路径：' + items.length);
   const counts = countBy(items, item => item.kind);
@@ -68,7 +68,7 @@ export function printReview(target, review, write = console.log, { compact = fal
   const mode = review.offline ? '离线' : '联网';
   if (compact) write(style.ok(mode + '审查  ·  ' + field(target.id) + '  ·  .intake/current/review.json'));
   else write('模式：' + mode);
-  if (mods.length || !compact) write('JAR 路径：' + mods.length + ' 条  ·  Target 已锁定：' + locked.length + ' 条');
+  if (mods.length || !compact) write('JAR 路径：' + mods.length + ' 条  ·  实例已锁定：' + locked.length + ' 条');
   if (!compact) write('已锁定并跳过平台查询：' + (mods.length - platformRows.length) + ' 条');
   for (const [platform, name] of Object.entries(platforms)) {
     if (compact && !platformRows.length) break;
@@ -121,7 +121,7 @@ export function approvalFacts(target, preview) {
   const deps = dependencies.changes;
   const direct = deps.filter(change => change.direct).length;
   return [
-    ['Target', field(target.id)],
+    ['实例', field(target.id)],
     ['写入目录', field(target.path)],
     ['预览编号', field(preview.id)],
     [preview.plan.selection === 'configs' ? '所选配置位置' : '所选功能', features.length + ' 项'],
@@ -149,11 +149,11 @@ export function printSelection(target, result, preparing, write = console.log, p
   printDependencyChanges(dependencies.changes, write);
   if (preparing) {
     write('差异：' + field(path.join(result.directory, 'changes.diff')));
-    write(style.ok(changes.length ? '预览已生成。请核对差异再写入。' : selection + '已与 Target 一致。'));
+    write(style.ok(changes.length ? '预览已生成。请核对差异再写入。' : selection + '已与实例一致。'));
   } else if (!changes.length) {
-    write(style.ok('已复核，' + selection + '已与 Target 一致，无需写入和构建。'));
+    write(style.ok('已复核，' + selection + '已与实例一致，无需写入和构建。'));
   } else {
-    write(style.ok(result.alreadyApplied ? 'Target 已含批准的改动，本次重新检查与构建通过。' : '已写入，检查与构建通过。'));
+    write(style.ok(result.alreadyApplied ? '实例已含批准的改动，本次重新检查与构建通过。' : '已写入，检查与构建通过。'));
     write('产物：' + field(result.out));
   }
 }
@@ -172,7 +172,7 @@ export function printCheck(target, info, write = console.log) {
 export function printBuild(target, { out, report }, write = console.log) {
   const style = heading('BUILD', write, target);
   write('包版本：' + field(report.version));
-  write(style.ok('Target 检查、Pakku 导出、归档与覆盖资源校验通过。'));
+  write(style.ok('实例检查、Pakku 导出、归档与覆盖资源校验通过。'));
   for (const file of report.artifacts) {
     write(field(file.name));
     write('  ' + field(file.kind) + '  ·  ' + file.size + ' 字节');

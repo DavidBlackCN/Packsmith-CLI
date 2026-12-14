@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { sha256 } from '../tools/lib/pakku.mjs';
-import { readCurrentReview } from '../tools/lib/review.mjs';
+import { readCurrentReview, reviewIntake } from '../tools/lib/review.mjs';
+import { reviewFromMenu } from '../tools/menu-review.mjs';
 import { readReviewText } from '../tools/lib/review-text.mjs';
 
 async function fixture(t) {
@@ -50,7 +51,7 @@ test('单文件对照核对实例和侧别源文件的实际 SHA-256', async t =
   await assert.rejects(f.read, /SHA-256.*pnpm intake/);
 });
 
-test('已有审查须匹配采集与 Target，缺失或损坏时仍能选择重新审查', async t => {
+test('已有审查须匹配采集与实例，缺失或损坏时仍能选择重新审查', async t => {
   const f = await fixture(t);
   const load = () => readCurrentReview(f.root, f.manifest, f.target);
   await fs.unlink(path.join(f.current, 'review.json'));
@@ -64,12 +65,40 @@ test('已有审查须匹配采集与 Target，缺失或损坏时仍能选择重�
   f.review.scanId = f.manifest.scanId;
   f.review.target = { ...f.target, path: 'packs/other' };
   await f.save();
-  assert.match((await load()).reason, /其他 Target/);
+  assert.match((await load()).reason, /其他实例/);
   f.review.target = f.target;
   await f.save();
+  const lock = { target: 'modrinth', mc_versions: ['1.21.1'], loaders: { fabric: '0.16.14' }, lockfile_version: 2 };
+  const pack = path.join(f.root, f.target.path);
+  await f.put(pack, 'pakku-lock.json', JSON.stringify(lock));
+  await f.put(pack, 'pakku.json', JSON.stringify({ name: 'Pack', version: '1' }));
+  const saved = await reviewIntake(f.root, f.target, { offline: true });
   const result = await load();
-  assert.deepEqual(result.review, f.review);
-  assert.equal(result.bytes.toString('utf8'), JSON.stringify(f.review));
+  assert.deepEqual(result.review, JSON.parse(JSON.stringify(saved)));
+  assert.deepEqual(result.bytes, await fs.readFile(path.join(f.current, 'review.json')));
+  await f.put(pack, 'pakku-lock.json', JSON.stringify({ ...lock, projects: [] }));
+  const warnings = [];
+  await reviewFromMenu(f.root, f.target, {
+    choose(title, choices, { notice }) {
+      warnings.push(notice);
+      assert.equal(choices.length, 2);
+      assert.ok(!choices.some(label => label.includes('使用已有审查')));
+      return null;
+    },
+  });
+  assert.match(warnings.join(''), /锁文件.*重新对照.*沿用/);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(f.current, 'manifest.json'))), f.manifest);
+  await f.put(pack, 'pakku-lock.json', JSON.stringify(lock));
+  await f.put(pack, 'pakku.json', JSON.stringify({ name: 'Pack', version: '2' }));
+  assert.match((await load()).reason, /配置已变化/);
+  await f.put(pack, 'pakku.json', JSON.stringify({ name: 'Pack', version: '1' }));
+  await f.put(pack, '.pakku/overrides/config/new.toml', 'bonus = 2');
+  assert.match((await load()).reason, /实例文件/);
+  await fs.unlink(path.join(pack, '.pakku/overrides/config/new.toml'));
+  assert.ok((await load()).review);
+  delete saved.target.sourceSha256;
+  await f.put(f.current, 'review.json', JSON.stringify(saved));
+  assert.match((await load()).reason, /旧审查/);
 });
 
 test('复用其他路径的同内容快照，保留离线或已移动实例的审阅能力', async t => {
@@ -89,10 +118,10 @@ test('复用其他路径的同内容快照，保留离线或已移动实例的�
   await assert.rejects(f.read, /SHA-256.*pnpm intake/);
 });
 
-test('拒绝过期或错 Target 的报告以及不属于候选的路径映射', async t => {
+test('拒绝过期或错实例的报告以及不属于候选的路径映射', async t => {
   const f = await fixture(t);
   await assert.rejects(() => readReviewText(f.root, f.target, 'config/unlisted.toml'), /不在当前/);
-  await assert.rejects(() => readReviewText(f.root, { ...f.target, path: 'packs/other' }, f.item.path), /其他 Target/);
+  await assert.rejects(() => readReviewText(f.root, { ...f.target, path: 'packs/other' }, f.item.path), /其他实例/);
   f.review.scanId = 'old';
   await f.save();
   await assert.rejects(f.read, /采集与审查/);

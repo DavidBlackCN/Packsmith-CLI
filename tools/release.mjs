@@ -19,9 +19,9 @@ export async function selectRelease(source, { tag, targetId, event, expectedComm
     return { skip: true, tag, commit, targets: workspace.targets.map(t => t.id) };
   }
   const target = event === 'push' ? workspace.targets[0] : workspace.targets.find(t => t.id === targetId);
-  if (!target) throw new Error('请从标签对应的 workspace.json 选择 Target，候选有 ' + workspace.targets.map(t => t.id).join(', '));
+  if (!target) throw new Error('请从标签对应的 workspace.json 选择实例，候选有 ' + workspace.targets.map(t => t.id).join(', '));
   const config = await readJson(await safePath(source, target.path + '/pakku.json'));
-  if (typeof config.version !== 'string' || !config.version.trim()) throw new Error('Target 缺少有效包版本');
+  if (typeof config.version !== 'string' || !config.version.trim()) throw new Error('实例缺少有效包版本');
   return { skip: false, tag, commit, target, version: config.version };
 }
 
@@ -35,7 +35,7 @@ export async function verifyReleaseBundle(source, selected, directory, bundleRoo
       report.dirty !== false || !Array.isArray(report.missing) || report.missing.length ||
       !Array.isArray(report.uncollected) ||
       !Array.isArray(report.artifacts) || report.artifacts.length !== target.artifacts.length) {
-    throw new Error('构建报告的 Target、包版本、提交或产物完整性不符');
+    throw new Error('构建报告的实例、包版本、提交或产物完整性不符');
   }
   for (const [file, field] of [['pakku.json', 'configHash'], ['pakku-lock.json', 'lockHash']]) {
     if (report[field] !== sha256(await fs.readFile(await safePath(source, target.path + '/' + file)))) {
@@ -105,7 +105,7 @@ export async function publishDraft(source, selected, directory, { repo, token, f
   const { tag, version, commit, target } = selected;
   const draft = await api('/releases', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ tag_name: tag, target_commitish: commit, name: target.id + ' ' + version, draft: true,
-      prerelease: false, body: ['Target: ' + target.id, '包版本: ' + version, 'Git 标签: ' + tag,
+      prerelease: false, body: ['实例: ' + target.id, '包版本: ' + version, 'Git 标签: ' + tag,
         '提交: ' + commit, '', '请核对附件与 SHA256SUMS，再手动公开。'].join('\n') }) });
   if (!draft.draft || draft.tag_name !== tag || !Number.isSafeInteger(draft.id) || draft.id <= 0) throw new Error('未得到预期的 GitHub 发布草稿');
   const dir = await safePath(bundleRoot, directory);
@@ -130,7 +130,7 @@ async function main() {
     targetId: env.TARGET_ID, expectedCommit: env.EXPECTED_COMMIT });
   if (process.argv[2] === 'select') {
     const escape = s => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-    const summary = selected.skip ? '标签对应多个 Target。请手动运行 Draft Release，填写此标签并选择 ' +
+    const summary = selected.skip ? '标签对应多个实例。请手动运行 Draft Release，填写此标签并选择 ' +
       selected.targets.join(' / ') + ' 中的一个。' : '发布目标 <code>' + selected.target.id +
       '</code>，包版本 <code>' + escape(selected.version) + '</code>。';
     const message = 'Git 标签 <code>' + escape(selected.tag) + '</code>。' + summary;
@@ -142,7 +142,7 @@ async function main() {
     ].join('\n'));
     return;
   }
-  if (selected.skip) throw new Error('此标签含多个 Target，请手动选择发布目标');
+  if (selected.skip) throw new Error('此标签含多个实例，请手动选择发布目标');
   if (process.argv[2] === 'verify') await verifyReleaseBundle(source, selected, env.RELEASE_DIRECTORY, process.cwd());
   else if (process.argv[2] === 'draft') {
     const result = await publishDraft(source, selected, env.RELEASE_DIRECTORY, {

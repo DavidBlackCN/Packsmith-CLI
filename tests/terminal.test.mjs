@@ -12,7 +12,7 @@ test('输出按各自的 TTY 着色，NO_COLOR 保留文字和状态符号', () 
   const tty = { isTTY: true };
   const ansi = /\x1b\[/;
   assert.match(terminal(tty, {}).heading('检查'), ansi);
-  assert.match(terminal(tty, {}).progress('生成预览'), /\x1b\[36m… 生成预览/);
+  assert.match(terminal(tty, {}).progress('生成预览'), /\x1b\[38;5;44m… 生成预览/);
   assert.equal(terminal(tty, { NO_COLOR: '1' }).info('已有审查'), '· 已有审查');
   assert.equal(terminal(tty, { NO_COLOR: '1' }).ok('完成'), '✓ 完成');
   assert.equal(terminal({}, {}).ok('完成'), '[ok] 完成');
@@ -25,6 +25,19 @@ test('输出按各自的 TTY 着色，NO_COLOR 保留文字和状态符号', () 
     assert.doesNotMatch(ui.muted('产物'), ansi);
   }
   assert.equal(isCI({ CI: 'false' }), false);
+});
+
+test('Windows Terminal、COLORTERM 与终端报告的真彩色使用同一组 Neon Reef 色值', () => {
+  for (const [env, depth] of [[{ WT_SESSION: 'test' }, 8], [{ COLORTERM: '24bit' }, 8],
+    [{ COLORTERM: 'truecolor' }, 8], [{}, 24]]) {
+    const output = { isTTY: true, getColorDepth: () => depth };
+    const ui = terminal(output, env);
+    assert.match(ui.ok('完成'), /\x1b\[38;2;24;213;196m✓ 完成/);
+    assert.match(ui.info('实例'), /\x1b\[38;2;77;139;255m· 实例/);
+    assert.match(ui.warn('缺少锁文件'), /\x1b\[38;2;240;114;138m! 缺少锁文件/);
+    assert.doesNotMatch(terminal(output, { ...env, NO_COLOR: '' }).heading('无色'), /\x1b/);
+  }
+  assert.match(terminal({ isTTY: true }, { TERM: 'xterm-256color' }).warn('警告'), /\x1b\[38;5;211m/);
 });
 
 test('外部字段只占一行，差异和诊断保留 LF 与制表符', () => {

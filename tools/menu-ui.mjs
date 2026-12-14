@@ -2,9 +2,9 @@ import { clearScreenDown, cursorTo, moveCursor } from 'node:readline';
 import { createInterface } from 'node:readline/promises';
 import { field, multiline, terminal } from './lib/terminal.mjs';
 import { renderHome } from './menu-home.mjs';
-import { renderInput, renderSelection } from './menu-components.mjs';
+import { renderInput, renderProgress, renderSelection } from './menu-components.mjs';
 
-export const switchTarget = Symbol('切换 Target');
+export const switchTarget = Symbol('切换实例');
 
 export class MenuCancelled extends Error {
   constructor() {
@@ -36,7 +36,7 @@ export function createMenuUi({ input = process.stdin, output = process.stdout, s
     return session;
   }
 
-  async function question(prompt, onKey, redraw, initialValue) {
+  async function question(prompt, onKey, redraw, initialValue, finished) {
     const { reader, signal } = current();
     const back = new AbortController();
     let cursorRows = 0;
@@ -65,11 +65,16 @@ export function createMenuUi({ input = process.stdin, output = process.stdout, s
         completedRows = reader.getCursorPos().rows + 1;
       }
     }
+    function dismiss() {
+      measureFrame(null, { name: 'return' });
+      back.abort();
+    }
     if (redraw) {
       output.prependListener('resize', resize);
       input.prependListener('keypress', measureFrame);
     }
     if (keyboard) input.on('keypress', keypress);
+    finished?.addEventListener('abort', dismiss);
     try {
       const answer = reader.question(prompt, { signal: AbortSignal.any([signal, back.signal]) });
       if (keyboard && initialValue) reader.write(field(initialValue));
@@ -80,6 +85,7 @@ export function createMenuUi({ input = process.stdin, output = process.stdout, s
       if (back.signal.aborted) return back.signal.reason === switchTarget ? switchTarget : null;
       throw error;
     } finally {
+      finished?.removeEventListener('abort', dismiss);
       if (keyboard) input.off('keypress', keypress);
       if (redraw) {
         output.off('resize', resize);
@@ -95,7 +101,52 @@ export function createMenuUi({ input = process.stdin, output = process.stdout, s
 
   function screen() {
     return { columns: output.columns ?? 80, rows: output.rows ?? 24,
-      ascii: !keyboard, color: keyboard && env.NO_COLOR === undefined };
+      ascii: !keyboard, color: keyboard && style.color };
+  }
+
+  async function progress(title, action) {
+    const { signal, reader } = current();
+    if (!keyboard) {
+      write(style.progress(field(title)));
+      try {
+        return await action(signal, () => {});
+      } finally {
+        if (signal.aborted) throw new MenuCancelled();
+      }
+    }
+    const cancelled = new AbortController();
+    const finished = new AbortController();
+    const prompt = () => renderProgress({ title, target, ...screen() }) + '\n';
+    const task = AbortSignal.any([signal, cancelled.signal]);
+    function report(text) {
+      if (task.aborted || finished.signal.aborted) return;
+      title = text;
+      reader.setPrompt(prompt());
+      reader.prompt(true);
+    }
+    async function listen() {
+      // Enter must not accept a selection on the page that follows a long query.
+      while (!finished.signal.aborted) {
+        const answer = await question(prompt(), null, prompt, undefined, finished.signal);
+        if (answer === null) {
+          if (!finished.signal.aborted) cancelled.abort();
+          break;
+        }
+      }
+    }
+    const listening = listen().catch(error => cancelled.abort(error));
+    try {
+      const result = await action(task, report);
+      return task.aborted ? null : result;
+    } catch (error) {
+      if (!task.aborted) throw error;
+      return null;
+    } finally {
+      finished.abort();
+      await listening;
+      if (signal.aborted) throw new MenuCancelled();
+      if (cancelled.signal.reason && cancelled.signal.reason.name !== 'AbortError') throw cancelled.signal.reason;
+    }
   }
 
   function readFrame(frame, onKey, initialValue) {
@@ -114,7 +165,7 @@ export function createMenuUi({ input = process.stdin, output = process.stdout, s
   }
 
   async function select(title, labels, { multiple = false, backLabel = '返回', descriptions = [],
-    home, section = 'SELECT', context = '', confirm, initiallyChecked = [], initialIndex = 0, steps } = {}) {
+    home, section = 'SELECT', context = '', notice, confirm, initiallyChecked = [], initialIndex = 0, steps } = {}) {
     const options = labels.map((text, index) => {
       const description = descriptions[index];
       return { index, text, detail: description?.detail ?? (typeof description === 'string' ? description : ''),
@@ -125,9 +176,10 @@ export function createMenuUi({ input = process.stdin, output = process.stdout, s
     const remembered = !confirm && previous?.title === title ?
       options.findIndex(item => item.text === previous.label && (!previous.id || item.detail === previous.id)) : -1;
     let cursor = confirm ? 0 : remembered >= 0 ? remembered : Math.max(0, Math.min(initialIndex, labels.length - 1));
-    const origin = cursor;
-    let view = options, filter = '', detailOffset = 0;
+    let origin = cursor;
+    let view = options, filter = '', detailOffset = 0, editing = false;
     function filterBy(text) {
+      if (!filter) origin = cursor;
       filter = text;
       const keyword = text.toLowerCase();
       const matches = item => [item.text, item.detail, item.keywords, ...item.meta]
@@ -148,9 +200,10 @@ export function createMenuUi({ input = process.stdin, output = process.stdout, s
     }
     const checked = new Set(initiallyChecked);
     function render() {
-      const layout = { options: view, active: cursor, filter, detailOffset, ...screen() };
+      const layout = { options: view, active: cursor, filter, editing, detailOffset, ...screen(),
+        onScrollClamp: offset => { detailOffset = offset; } };
       if (home) return renderHome({ ...home, ...layout });
-      return renderSelection({ ...layout, title, section, context, target, steps, checked, total: options.length, multiple, confirm, backLabel });
+      return renderSelection({ ...layout, title, section, context, notice, target, steps, checked, total: options.length, multiple, confirm, backLabel });
     }
     if (!options.length) {
       write(render());
@@ -166,7 +219,6 @@ export function createMenuUi({ input = process.stdin, output = process.stdout, s
         else toggle(index);
       }
     }
-    let editing = false;
     function navigate(reader, key) {
       if (key.name === 'return' || key.name === 'enter' || (key.ctrl && key.name === 'c')) return;
       if (key.name === 'escape') {
@@ -184,10 +236,12 @@ export function createMenuUi({ input = process.stdin, output = process.stdout, s
       } else if (key.name === 'up' || key.name === 'down') {
         cursor = Math.max(0, Math.min(view.length - 1, cursor + (key.name === 'up' ? -1 : 1)));
         detailOffset = 0;
+      } else if (confirm && !reader.line && (key.name === 'left' || key.name === 'right')) {
+        cursor = key.name === 'left' ? 0 : 1;
       } else if (!confirm && (key.name === 'pagedown' || key.name === 'pageup')) {
         detailOffset = Math.max(0, detailOffset + (key.name === 'pagedown' ? 1 : -1));
       } else if (!confirm && (editing || /[^\d,，\s]/u.test(reader.line))) {
-        editing = Boolean(reader.line);
+        editing = reader.line && (multiple || reader.line.startsWith('/') ? 'filter' : 'search');
         filterBy(reader.line.replace(/^\//u, '').trim());
       } else return;
       reader.setPrompt(render() + '\n  › ');
@@ -219,7 +273,7 @@ export function createMenuUi({ input = process.stdin, output = process.stdout, s
       }
       if (keyboard && !answer) {
         if (!multiple && view.length) return selected(view[cursor].index);
-        write(multiple ? '请先用空格勾选功能，或输入编号。' : '请更换筛选词，输入 / 可清除筛选。');
+        write(multiple ? '请先用空格勾选项目，或输入编号。' : '请更换筛选词，输入 / 可清除筛选。');
         continue;
       }
       const numbers = multiple ? answer.split(/[,，]/).flatMap(part => part.trim().split(/\s+/)) : [answer];
@@ -235,7 +289,7 @@ export function createMenuUi({ input = process.stdin, output = process.stdout, s
   }
 
   return {
-    ask, write, error,
+    ask, write, error, progress,
     writeDiff: text => write(style.diff(text)),
     setTarget(id) {
       if (target !== id) for (const key of focus.keys()) if (key !== 'HOME') focus.delete(key);

@@ -147,10 +147,10 @@ function selectedBytes(op, item, bytes) {
   return edited;
 }
 
-// The caller owns the disposable Target copy and discards it if preparation fails.
+// The caller owns the disposable target copy and discards it if preparation fails.
 export async function stageFileOperations(stagedTargetDir, operations, { manifest, review, target }) {
   if (!manifest.scanId || manifest.scanId !== review.scanId || review.target?.id !== target.id || review.target.path !== target.path) {
-    throw new Error('采集与所选 Target 的审查不一致，请重新审查');
+    throw new Error('采集与所选实例的审查不一致，请重新审查');
   }
   const config = await readJson(await safePath(stagedTargetDir, 'pakku.json'));
   const destinations = new Set();

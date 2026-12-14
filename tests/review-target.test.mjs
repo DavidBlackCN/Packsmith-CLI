@@ -56,9 +56,9 @@ test('只有精确平台来源的项目 ID 能关联旧锁；同一 Modrinth 版
   assert.equal(cf.lockMatches[0].sameReleaseId, null);
 });
 
-test('以 Target 的实际源路径对照三个侧别，并沿已声明规则推荐新路径', async t => {
+test('以实例的实际源路径对照三个侧别，并沿已声明规则推荐新路径', async t => {
   const temp = await fs.realpath(os.tmpdir());
-  const root = await fs.mkdtemp(path.join(temp, 'Packsmith Target 对照 '));
+  const root = await fs.mkdtemp(path.join(temp, 'Packsmith 实例对照 '));
   t.after(async () => {
     assert.equal(path.dirname(root), temp);
     await fs.rm(root, { recursive: true, force: true });

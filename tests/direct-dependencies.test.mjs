@@ -4,9 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { listCompatibleReleases } from '../tools/lib/dependency-catalog.mjs';
-import { applyDirectDependencies, listLockedMods, prepareDirectDependencies } from '../tools/lib/direct-dependencies.mjs';
+import { applyDirectDependencies, listLockedDependencies, listLockedMods, prepareDirectDependencies } from '../tools/lib/direct-dependencies.mjs';
+import { runIntake } from '../tools/lib/intake.mjs';
+import { reviewIntake } from '../tools/lib/review.mjs';
+import { createHash } from 'node:crypto';
 import { sha256 } from '../tools/lib/pakku.mjs';
 import { menuDependencies } from '../tools/menu-dependencies.mjs';
+import { checkUpdates } from '../tools/menu-updates.mjs';
 
 const target = { id: 'pack', path: 'packs/pack', artifacts: ['modrinth', 'serverpack'] };
 const base = { lockfile_version: 2, target: 'modrinth', mc_versions: ['1.21.1'], loaders: { fabric: '0.16' } };
@@ -104,7 +108,7 @@ test('预览后正式配置或锁改变时重新准备，批量移除保留用�
     doc.projects = doc.projects.filter(p => p.id.modrinth !== args[3]);
   });
   let gotFacts;
-  const choices = [1, null];
+  const choices = [2, 0, null, null];
   let selections = 0;
   await menuDependencies(root,target,{ choose:async () => choices.shift(),
     chooseMany:async (_, labels, { initiallyChecked }) => {
@@ -147,11 +151,11 @@ test('导入包的侧别与固定版本规则来自 pakku.json；移除保留规
 
 test('从列表移除仍在使用的前置 Mod 时显示依赖方，回到原项目且不执行 Pakku', async t => {
   const { root, lock } = await setup(t, [project('MOD', 'V2', ['LIB']), project('LIB', 'L1')]);
-  const choices = ['LIB', '移除 Mod', null, null];
+  const choices = ['Mod', 'LIB', '移除 Mod', null, null, null];
   const errors = [];
   await menuDependencies(root, target, {
     choose(title, labels) {
-      if (choices.length === 2) assert.equal(title, 'LIB');
+      if (choices.length === 3) assert.equal(title, 'LIB');
       const choice = choices.shift();
       if (choice === null) return null;
       assert.ok(labels.includes(choice));
@@ -180,12 +184,12 @@ test('批量新增由用户分别选定版本，再一次核对两项变更', as
       assert.ok(chosen.length);
       assert.match(context, /pack/);
       if (chosen.length === 6) {
-        assert.deepEqual(labels, ['添加 Mod']);
+        assert.deepEqual(labels, ['添加依赖', '检查更新', 'Mod', '资源包', '光影']);
         assert.match(context, /已锁定 0 个/);
       }
       if (chosen.length === 3) assert.equal(initialIndex, 1);
-      if (section === 'MOD RELEASE' && chosen.length === 2) assert.deepEqual(steps, [['MOD', 'mod-2.jar']]);
-      if (chosen.length === 1) assert.deepEqual(labels, ['添加 Mod', '批量移除', 'MOD', 'LIB']);
+      if (section === 'DEP RELEASE' && chosen.length === 2) assert.deepEqual(steps, [['MOD', 'mod-2.jar']]);
+      if (chosen.length === 1) assert.match(context, /已锁定 2 个/);
       return chosen.shift();
     }, ask: async () => 'MOD,LIB',
     confirm: async (title, { facts }) => facts.some(([key, value]) => key === '直接变更' && value === 2),
@@ -219,7 +223,7 @@ test('Modrinth 查询指定项目兼容发布，只接受可固定的具体 JAR'
 
 test('直接浏览锁内 Mod，指定其他版本后可原地移除；从版本页返回不重复请求', async t => {
   const { root, lock, command } = await setup(t, [project('MOD', 'V1')]);
-  const choices = ['MOD', '更新指定版本', 'V2', 'V2', 'MOD', '移除 Mod', null];
+  const choices = ['Mod', 'MOD', '更新指定版本', 'V2', 'V2', 'MOD', '移除 Mod', null];
   const approvals = [false, true, true];
   let queries = 0;
   const fetchImpl = async url => {
@@ -232,10 +236,10 @@ test('直接浏览锁内 Mod，指定其他版本后可原地移除；从版本�
   };
   await menuDependencies(root, target, {
     choose(_, labels, { section, descriptions }) {
-      if (section === 'MOD RELEASE') assert.deepEqual(labels, ['V2']);
-      if (choices.length === 3) assert.ok(descriptions[1].meta.some(text => text.includes('modrinth/V2')));
+      if (section === 'DEP RELEASE') assert.deepEqual(labels, ['V2']);
+      if (choices.length === 3) assert.ok(descriptions[0].meta.some(text => text.includes('modrinth/V2')));
       const next = choices.shift();
-      if (next === null) { assert.deepEqual(labels, ['添加 Mod']); return null; }
+      if (next === null) { assert.equal(section, 'INST DEPS'); return null; }
       assert.ok(labels.includes(next), next);
       return labels.indexOf(next);
     },
@@ -270,4 +274,86 @@ test('CurseForge 仅向官方主机发密钥，按模组 slug 查询、遍历匹
   assert.deepEqual(pages,[0,1]);
   assert.deepEqual(result.releases.map(r=>[r.fileId,r.dependencies[0].type]),[['1','required']]);
   await assert.rejects(listCompatibleReleases('curseforge','42',base,{fetchImpl:api,curseforgeKey:''}), /CURSEFORGE_API_KEY/);
+});
+
+test('资源包与光影按自己的类型锁定，采集 ZIP 时按种类和平台哈希对照', async t => {
+  const { root, command, lock } = await setup(t);
+  const game = path.join(root, 'game');
+  const ops = [];
+  for (const [folder, projectType, loader] of [['resourcepacks', 'RESOURCE_PACK', 'minecraft'], ['shaderpacks', 'SHADER', 'iris']]) {
+    const bytes = Buffer.from(folder);
+    const fileName = folder + '.zip';
+    await fs.mkdir(path.join(game, folder), { recursive: true });
+    await fs.writeFile(path.join(game, folder, fileName), bytes);
+    ops.push({ ...add, release: { ...release, projectId: folder, projectType, fileName, size: bytes.length,
+      loaders: [loader], hashes: { sha512: createHash('sha512').update(bytes).digest('hex') } } });
+  }
+  await fs.copyFile(path.join(game, 'resourcepacks/resourcepacks.zip'), path.join(game, 'shaderpacks/other.zip'));
+  const execute = command((doc, args) => {
+    const r = ops[doc.projects.length].release;
+    assert.deepEqual(args, ['add', 'prj', '--type', r.projectType, '--mr', r.projectId + ':V2']);
+    const p = project(r.projectId);
+    Object.assign(p.files[0], { file_name: r.fileName, size: r.size, hashes: r.hashes, loaders: r.loaders });
+    doc.projects.push({ ...p, type: r.projectType, side: 'CLIENT' });
+  });
+  const preview = await prepareDirectDependencies(root, target, ops, { execute });
+  t.after(preview.dispose);
+  assert.equal((await lock()).projects.length, 0);
+  await applyDirectDependencies(root, target, preview);
+  const { projects } = await listLockedDependencies(root, target);
+  assert.deepEqual(projects.map(p => [p.type, p.side]), [['RESOURCE_PACK', 'CLIENT'], ['SHADER', 'CLIENT']]);
+  await runIntake(root, game);
+  const { items } = await reviewIntake(root, target, { offline: true });
+  assert.equal(items.length, 3);
+  for (const { path, comparison } of items) {
+    assert.equal(comparison.status, path.endsWith('other.zip') ? 'unmapped' : 'locked');
+    if (comparison.status === 'locked') assert.match(comparison.recommendations[0].projectPath, /pakku-lock.json$/);
+  }
+  await assert.rejects(prepareDirectDependencies(root, target, [{ ...ops[0], action: 'update', from: projects[0].pakkuId,
+    release: { ...ops[0].release, projectType: 'SHADER' } }], { execute }), /依赖类型/);
+});
+
+test('更新前核对配置，阻止连带替换已固定的依赖，取消解析后清理副本', async t => {
+  const lib = project('LIB', 'V1');
+  lib.name.modrinth = 'Shared Lib';
+  lib.aliases = ['core'];
+  const { root, dir, command, lock } = await setup(t, [lib]);
+  const { configHash } = await listLockedDependencies(root, target);
+  await fs.writeFile(path.join(dir, 'pakku.json'), JSON.stringify({ name: 'Pack', version: '1',
+    projects: { core: { side: 'BOTH' }, sharedlib: { update_strategy: 'NONE' } } }));
+  const { projects } = await listLockedDependencies(root, target);
+  assert.deepEqual(projects[0].rules.map(r => r.key), ['core', 'sharedlib']);
+  await assert.rejects(prepareDirectDependencies(root, target, [add], { expectedConfigHash: configHash }), /配置已变化/);
+  const execute = command(doc => {
+    doc.projects[0].files[0].id = 'V2';
+    doc.projects.push(project('MOD', 'V2', ['LIB']));
+  });
+  await assert.rejects(prepareDirectDependencies(root, target, [add], { execute }), /已固定.*Shared Lib/);
+  const controller = new AbortController();
+  const second = { ...add, release: { ...release, projectId: 'Next' } };
+  let runs = 0;
+  await assert.rejects(prepareDirectDependencies(root, target, [add, second], {
+    execute: command(() => runs++), signal: controller.signal,
+    onProgress(done, total) { assert.deepEqual([done, total], [1, 2]); controller.abort(); },
+  }), { name: 'AbortError' });
+  assert.equal(runs, 1);
+  assert.deepEqual((await lock()).projects, [lib]);
+  assert.deepEqual(await fs.readdir(path.join(root, '.work')), []);
+});
+
+test('手动更新不会隐式解除固定策略或丢失其他平台，跨平台项目留给手动核对', async t => {
+  const old = project('MOD', 'V1');
+  const update = { ...add, action: 'update', from: old.pakku_id };
+  const both = { ...old, id: { ...old.id, curseforge: '123' },
+    files: [...old.files, { ...old.files[0], type: 'curseforge', parent_id: '123', id: '99' }] };
+  for (const [prior, error] of [[both, /丢失原有平台/], [{ ...old, update_strategy: 'NONE' }, /解除固定/]]) {
+    const { root, command, lock } = await setup(t, [prior]);
+    const state = await listLockedDependencies(root, target);
+    const [row] = await checkUpdates(state.projects, state.lock, { fetchImpl: () => assert.fail('不应自动查询') });
+    assert.equal(row.status, prior === both ? '待核对' : '已固定');
+    await assert.rejects(prepareDirectDependencies(root, target, [update], {
+      execute: command(doc => { doc.projects = [project()]; }),
+    }), error);
+    assert.deepEqual((await lock()).projects, [prior]);
+  }
 });

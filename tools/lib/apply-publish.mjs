@@ -61,7 +61,7 @@ async function checkLinks(directory, journal, probes, cleanupOnly) {
     if (!cleanupOnly) {
       try { await fs.link(source, dest); }
       catch (error) {
-        throw new Error(`无法在目标目录建立硬链接；.work 与 Target 须位于同一支持硬链接的文件系统，并允许在此目录创建文件: ${path.dirname(dest)} (${error.code})`);
+        throw new Error(`无法在目标目录建立硬链接；.work 与实例须位于同一支持硬链接的文件系统，并允许在此目录创建文件: ${path.dirname(dest)} (${error.code})`);
       }
     }
     if (sameFile(info, await stat(dest))) await fs.unlink(dest);
@@ -118,7 +118,7 @@ async function restore(directory, journal, changes) {
 async function recover(directory, target, journal) {
   if (!await stat(journal)) return;
   const record = await readJson(await safePath(journal, 'journal.json'));
-  if (record.target !== target.path || record.schema !== 1) throw new Error('待恢复的发布记录与 Target 不符: ' + journal);
+  if (record.target !== target.path || record.schema !== 1) throw new Error('待恢复的发布记录与实例不符: ' + journal);
   const changes = validateChanges(record.changes);
   await checkLinks(directory, journal, record.probes, true);
   const current = await hashes(directory, changes);
@@ -197,9 +197,9 @@ async function publishLocked(directory, target, stagedDir, changes, verify, pare
 }
 
 export async function publishChanges(root, target, stagedDir, changes, verify) {
-  if (!isTargetId(target.id) || !target.path.startsWith('packs/')) throw new Error('无效的发布 Target');
+  if (!isTargetId(target.id) || !target.path.startsWith('packs/')) throw new Error('无效的发布实例');
   const directory = await safePath(root, target.path);
-  if (!(await stat(directory))?.isDirectory()) throw new Error('正式 Target 目录不存在: ' + target.path);
+  if (!(await stat(directory))?.isDirectory()) throw new Error('正式实例目录不存在: ' + target.path);
   const rows = validateChanges(changes);
   const parent = await safePath(root, '.work/publish');
   await fs.mkdir(parent, { recursive: true });
@@ -209,7 +209,7 @@ export async function publishChanges(root, target, stagedDir, changes, verify) {
   try { lock = await fs.open(lockFile, 'wx'); }
   catch (error) {
     if (error.code !== 'EEXIST') throw error;
-    throw new Error(`Target 正在发布或上次发布中断。确认记录的 PID 已退出后，仅移走锁文件再重试: ${lockFile}`);
+    throw new Error(`实例正在发布或上次发布中断。确认记录的 PID 已退出后，仅移走锁文件再重试: ${lockFile}`);
   }
   try {
     await lock.writeFile(String(process.pid));

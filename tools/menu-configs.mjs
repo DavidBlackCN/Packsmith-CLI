@@ -32,7 +32,7 @@ function destinations(target, item, text) {
   return [...rows.values()];
 }
 
-// Compare only the two verified texts. The complete Target is staged once, after selection.
+// Compare only the two verified texts. The complete 实例 is staged once, after selection.
 async function configDiff(destination, before, after) {
   const temp = await fs.mkdtempDisposable(path.join(await fs.realpath(os.tmpdir()), 'packsmith-config-diff-'));
   try {
@@ -68,7 +68,7 @@ export async function configPreviewFromMenu(root, target, review, ui, selected =
   if (!configs.length) { ui.write('本次审查没有可逐文件对照的文本配置。'); return; }
   for (;;) {
     const choices = configs.map(fileSummary);
-    const descriptions = configs.map(item => ({ detail: '实例  ' + field(item.path),
+    const descriptions = configs.map(item => ({ detail: '实机  ' + field(item.path),
       meta: [
         ...item.comparison.mappings.map(row => sides[row.side] + '  ' + states[row.state] + '  ' + field(row.projectPath)),
         ...item.comparison.recommendations.filter(row => !item.comparison.mappings.length && row.projectPath)
@@ -80,7 +80,7 @@ export async function configPreviewFromMenu(root, target, review, ui, selected =
       descriptions.unshift({ detail: '生成本次完整差异，核对后再决定是否写入。' });
     }
     const cursor = await ui.choose('查看配置差异', choices, { section: 'CONFIG DIFF', descriptions,
-      context: 'Target ' + field(target.id) + ' · 已选 ' + selected.size + ' 个位置' });
+      context: '实例 ' + field(target.id) + ' · 已选 ' + selected.size + ' 个位置' });
     if (cursor === null) return;
     if (selected.size && cursor === 0) {
       const progress = '正在为选中的 ' + selected.size + ' 个配置位置生成预览…';
@@ -98,13 +98,13 @@ export async function configPreviewFromMenu(root, target, review, ui, selected =
       const index = routes.length === 1 ? 0 : await ui.choose('选择要对照的分发位置', routes.map(row =>
         sideLabel(row) + '  ·  ' + (row.before === undefined ? '新增' : row.before === text.instance.text ? '相同' : '有改动')), {
         section: 'CONFIG DESTINATION', context: target.id + '  ·  ' + field(item.path),
-        descriptions: routes.map(row => ({ detail: row.projectPath, meta: ['实例  ' + field(item.path)] })),
+        descriptions: routes.map(row => ({ detail: row.projectPath, meta: ['实机  ' + field(item.path)] })),
       });
       if (index === null) break;
       const route = routes[index];
       const destination = route.projectPath.slice(target.path.length + 1);
       const diff = await configDiff(destination, route.before, text.instance.text);
-      if (!diff) { ui.write(field(route.projectPath) + ' 与实例内容相同。'); break; }
+      if (!diff) { ui.write(field(route.projectPath) + ' 与实机内容相同。'); break; }
       const textDiff = multiline(diff).replace(/\n$/, '');
       if (ui.writeDiff) {
         // This comparison has exactly one file. The confirmation lists both real paths.
@@ -114,9 +114,9 @@ export async function configPreviewFromMenu(root, target, review, ui, selected =
       } else ui.write(textDiff);
       const previous = selected.get(destination);
       const remove = previous?.path === item.path;
-      const facts = [['实例文件', item.path], ['分发侧别', sideLabel(route)], ['写入位置', route.projectPath]];
+      const facts = [['实机文件', item.path], ['分发侧别', sideLabel(route)], ['写入位置', route.projectPath]];
       if (previous && !remove) facts.push(['将替换已选来源', previous.path]);
-      const keep = await ui.confirm(remove ? '从本次选择中移除这份配置？' : '将这份实例配置整文件加入本次选择？', {
+      const keep = await ui.confirm(remove ? '从本次选择中移除这份配置？' : '将这份实机配置整文件加入本次选择？', {
         section: 'CONFIG SELECTION', facts,
         warning: remove ? undefined : '若只需要部分改动，请返回按功能提案选择，在提案中合并所需内容。',
       });

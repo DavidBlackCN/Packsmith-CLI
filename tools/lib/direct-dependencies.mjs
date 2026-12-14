@@ -1,24 +1,34 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { describeLockedProject, runDependencyOperations } from './apply-dependencies.mjs';
+import { describeLockedProject, managedTypes, runDependencyOperations } from './apply-dependencies.mjs';
 import { publishChanges } from './apply-publish.mjs';
 import { validateMetadata } from './check.mjs';
-import { validReleaseFile } from './dependency-catalog.mjs';
+import { isCompatibleRelease, validReleaseFile } from './dependency-catalog.mjs';
 import { run, sha256 } from './pakku.mjs';
 import { loadWorkspace, safePath } from './workspace.mjs';
 
 const lockFile = 'pakku-lock.json';
 
 function projectRules(config, project) {
-  const keys = new Set([project.pakku_id, ...Object.values(project.id ?? {}), ...Object.values(project.slug ?? {})]);
-  return [...keys].filter(key => Object.hasOwn(config.projects ?? {}, key)).map(key => ({ key, ...config.projects[key] }));
+  // Pakku matches IDs, slugs and aliases literally, and ignores case and whitespace for display names.
+  const normalize = value => value.toLowerCase().replace(/\s/g, '');
+  const keys = new Set([...Object.values(project.id ?? {}).map(String), ...Object.values(project.slug ?? {})]);
+  const names = Object.values(project.name ?? {}).map(normalize);
+  let aliases = project.aliases ?? [];
+  const rules = [];
+  for (const [key, rule] of Object.entries(config.projects ?? {})) {
+    if (!keys.has(key) && !aliases.includes(key) && !names.includes(normalize(key))) continue;
+    rules.push({ ...rule, key });
+    aliases = rule.aliases ?? aliases;
+  }
+  return rules;
 }
 
 async function metadata(root, target) {
   const workspace = await loadWorkspace(root);
   if (!isDeepStrictEqual(target, workspace.targets.find(t => t.id === target.id))) {
-    throw new Error('Target 定义已变化，请重新打开依赖管理');
+    throw new Error('实例定义已变化，请重新打开依赖管理');
   }
   const dir = await safePath(root, target.path);
   const [configBytes, lockBytes] = await Promise.all(['pakku.json', lockFile].map(async name =>
@@ -28,16 +38,24 @@ async function metadata(root, target) {
   return { config, lock, configBytes, lockBytes, lockHash: sha256(lockBytes), configHash: sha256(configBytes) };
 }
 
+export async function listLockedDependencies(root, target) {
+  const { config, lock, lockHash, configHash } = await metadata(root, target);
+  return { lock, lockHash, configHash, projects: (lock.projects ?? []).filter(p => managedTypes.includes(p.type))
+    .map(p => ({ ...describeLockedProject(p), slugs: p.slug ?? {}, updateStrategy: p.update_strategy,
+      rules: projectRules(config, p) })) };
+}
+
 export async function listLockedMods(root, target) {
-  const { config, lock, lockHash } = await metadata(root, target);
-  return { lock, lockHash, projects: (lock.projects ?? []).filter(p => p.type === 'MOD')
-    .map(p => ({ ...describeLockedProject(p), slugs: p.slug ?? {}, rules: projectRules(config, p) })) };
+  const result = await listLockedDependencies(root, target);
+  return { ...result, projects: result.projects.filter(p => p.type === 'MOD') };
 }
 
 export async function prepareDirectDependencies(root, target, operations, options = {}) {
-  if (!operations.length) throw new Error('请先选择要变更的 Mod');
+  options.signal?.throwIfAborted();
+  if (!operations.length) throw new Error('请先选择要变更的依赖');
   const before = await metadata(root, target);
   if (options.expectedLockHash && before.lockHash !== options.expectedLockHash) throw new Error('选择期间锁文件已变化');
+  if (options.expectedConfigHash && before.configHash !== options.expectedConfigHash) throw new Error('选择期间 Pakku 配置已变化，请重新检查依赖');
   const work = await safePath(root, '.work');
   await fs.mkdir(work, { recursive: true });
   const temp = await fs.mkdtempDisposable(path.join(work, 'mod-dependencies-'));
@@ -52,22 +70,23 @@ export async function prepareDirectDependencies(root, target, operations, option
     });
     const { changes } = await runDependencyOperations(root, dir, requests, op => {
       const { platform, release } = op;
-      if (before.lock.target !== 'multiplatform' && before.lock.target !== platform) throw new Error('所选来源与 Target 的发行平台不符');
-      if (!validReleaseFile(platform, release) || !release.gameVersions?.some(v => before.lock.mc_versions.includes(v)) ||
-          !release.loaders?.some(v => Object.hasOwn(before.lock.loaders, v))) throw new Error('发布文件缺少兼容标签、长度或所需哈希');
+      if (before.lock.target !== 'multiplatform' && before.lock.target !== platform) throw new Error('所选来源与实例的发行平台不符');
+      if (!validReleaseFile(platform, release) || !isCompatibleRelease(release, before.lock)) {
+        throw new Error('发布文件缺少兼容标签、长度或所需哈希');
+      }
       return { item: { path: release.fileName, size: release.size, ...release.hashes }, releases: { [platform]: release } };
     }, options);
     const after = await fs.readFile(await safePath(dir, lockFile));
     const config = JSON.parse(await fs.readFile(await safePath(dir, 'pakku.json')));
     if (!isDeepStrictEqual(config, before.config)) {
-      throw new Error('Pakku 同时修改了 pakku.json 工程配置。请在 Target 副本中核对项目的 side / update_strategy 与锁文件，再一起处理。');
+      throw new Error('Pakku 同时修改了 pakku.json 工程配置。请在实例副本中核对项目的 side / update_strategy 与锁文件，再一起处理。');
     }
     const lock = JSON.parse(after);
     validateMetadata(config, lock);
     for (const op of requests.filter(op => op.action !== 'remove')) {
       const project = lock.projects?.find(p => String(p.id?.[op.platform]) === String(op.release.projectId));
       for (const platform of target.artifacts.filter(kind => kind !== 'serverpack')) {
-        if (!project?.files?.some(f => f.type === platform)) throw new Error('新锁缺少此 Target 所发行的平台文件：' + platform);
+        if (!project?.files?.some(f => f.type === platform)) throw new Error('新锁缺少此实例所发行的平台文件：' + platform);
       }
     }
     await fs.mkdir(path.join(temp.path, 'before'));
@@ -78,11 +97,24 @@ export async function prepareDirectDependencies(root, target, operations, option
     const diffPath = path.join(temp.path, 'changes.diff');
     await fs.writeFile(diffPath, diff.stdout);
     const keptRules = [];
-    for (const change of changes.filter(c => c.direct)) {
-      const p = change.after ? lock.projects.find(p => p.pakku_id === change.after.pakkuId) :
-        before.lock.projects.find(p => p.pakku_id === change.before.pakkuId);
-      for (const rule of projectRules(config, p)) keptRules.push({ name: change.name, removed: !change.after, rule });
+    const pinned = p => p.update_strategy === 'NONE' || projectRules(config, p).some(r => r.update_strategy === 'NONE');
+    for (const { name, direct, before: old, after: next } of changes) {
+      const prior = old && before.lock.projects.find(p => p.pakku_id === old.pakkuId);
+      const current = next && lock.projects.find(p => p.pakku_id === next.pakkuId);
+      if (prior && current) {
+        if (old.files.some(f => !next.files.some(n => n.platform === f.platform))) {
+          throw new Error('更新会丢失原有平台的发布文件，请核对两端版本：' + name);
+        }
+        if (pinned(prior)) {
+          if (!direct && !isDeepStrictEqual(old.files, next.files)) throw new Error('连带变更会替换已固定的依赖：' + name);
+          if (!pinned(current)) throw new Error('更新会解除固定版本，请先核对 Pakku 更新策略：' + name);
+        }
+      }
+      if (direct) {
+        for (const rule of projectRules(config, current ?? prior)) keptRules.push({ name, removed: !next, rule });
+      }
     }
+    options.signal?.throwIfAborted();
     return { target, changes, keptRules, staged: dir, diffPath, before: before.lockHash, after: sha256(after),
       configHash: before.configHash, dispose: temp.remove };
   } catch (error) {
@@ -92,7 +124,7 @@ export async function prepareDirectDependencies(root, target, operations, option
 }
 
 export async function applyDirectDependencies(root, target, preview) {
-  if (!isDeepStrictEqual(preview.target, target)) throw new Error('此预览属于另一个 Target');
+  if (!isDeepStrictEqual(preview.target, target)) throw new Error('此预览属于另一个实例');
   const verify = async () => {
     if ((await metadata(root, target)).configHash !== preview.configHash) throw new Error('预览后 Pakku 配置已变化');
   };

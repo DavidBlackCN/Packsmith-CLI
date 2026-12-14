@@ -6,7 +6,9 @@ import test from 'node:test';
 import { zipSync } from 'fflate';
 import { initializeTarget } from '../tools/lib/target-init.mjs';
 import { runMenu } from '../tools/menu.mjs';
-import { pickTarget } from '../tools/menu-targets.mjs';
+import { manageTargets, pickTarget } from '../tools/menu-targets.mjs';
+import { setDefaultTarget } from '../tools/lib/target-management.mjs';
+import { loadWorkspace, selectTarget } from '../tools/lib/workspace.mjs';
 
 async function fixture(t) {
   const temp = await fs.mkdtempDisposable(path.join(os.tmpdir(), 'Packsmith menu targets '));
@@ -18,10 +20,36 @@ async function fixture(t) {
   return root;
 }
 
+test('工程默认选择与会话切换独立，支持取消、清除，拒绝覆盖并发修改', async t => {
+  const root = await fixture(t);
+  const file = path.join(root, 'workspace.json');
+  const second = { id: 'second', path: 'packs/second', artifacts: ['modrinth'] };
+  await fs.mkdir(path.join(root, second.path));
+  const first = selectTarget(await loadWorkspace(root));
+  const original = { targets: [first, second] };
+  await fs.writeFile(file, JSON.stringify(original));
+  const choose = ['管理工程', '设置默认实例'];
+  const select = ['选择默认实例', 'second'];
+  const cancel = menu([choose, select, ['选择默认实例', null], ['管理工程', null]], { confirm: () => false });
+  assert.deepEqual(await manageTargets(root, first, cancel), first);
+  assert.equal(await fs.readFile(file, 'utf8'), JSON.stringify(original));
+  const save = menu([choose, select], { confirm(_, { facts }) {
+    assert.equal(Object.fromEntries(facts).新默认实例, 'second');
+    return true;
+  } });
+  assert.deepEqual(await manageTargets(root, first, save), first);
+  assert.deepEqual(selectTarget(await loadWorkspace(root)), second);
+  await assert.rejects(setDefaultTarget(root, 'first', original), /已变化/);
+  const clear = menu([choose, ['选择默认实例', '清除默认实例']], { confirm: () => true });
+  await manageTargets(root, first, clear);
+  assert.deepEqual(await loadWorkspace(root), original);
+  await assert.rejects(setDefaultTarget(root, 'missing', original), /默认实例不存在/);
+});
+
 function menu(steps, overrides) {
   return {
     choose(title, labels, { home } = {}) {
-      if (home) assert.equal(labels[4], '管理 Target');
+      if (home) assert.equal(labels[4], '管理工程');
       const step = steps.shift();
       assert.equal(title, step[0]);
       if (step[1] === null) return null;
@@ -35,21 +63,21 @@ function menu(steps, overrides) {
   };
 }
 
-test('从单 Target 菜单新建、取消后重试；确认后立即使用原样版本的新工程', async t => {
+test('从单实例菜单新建、取消后重试；确认后立即使用原样版本的新工程', async t => {
   const root = await fixture(t);
   const steps = [];
-  const create = [['Packsmith', '管理 Target'], ['管理 Target', '从零新建 Target'], ['选择 Mod Loader', 'NeoForge']];
+  const create = [['Packsmith', '管理工程'], ['管理工程', '从零新建实例'], ['选择 Mod Loader', 'NeoForge']];
   steps.push(...create, ['Packsmith', '检查与构建'], ['检查与构建 · winter', null], ['Packsmith', null]);
   const mc = ' 1.21-Custom+nightly ', version = '  Unknown+BUILD v42  ';
   let confirmed = 0;
   await runMenu(root, menu(steps, {
     ask(title, opts) {
-      if (title === 'Target ID') return 'winter';
+      if (title === '实例 ID') return 'winter';
       assert.equal(opts.preserveWhitespace, true);
       return title === 'Minecraft 版本' ? mc : version;
     },
     chooseMany(_, names, { initiallyChecked, steps }) {
-      assert.deepEqual(steps, [['工程', 'winter'], ['Minecraft', mc], ['加载器', 'NeoForge'], ['版本', version]]);
+      assert.deepEqual(steps, [['实例', 'winter'], ['Minecraft', mc], ['加载器', 'NeoForge'], ['版本', version]]);
       assert.deepEqual(initiallyChecked.map(i => names[i]), confirmed ? ['CurseForge (.zip)'] : ['Modrinth (.mrpack)', '服务器包 (.zip)']);
       return [names.indexOf('CurseForge (.zip)')];
     },
@@ -70,17 +98,17 @@ test('从单 Target 菜单新建、取消后重试；确认后立即使用原样
   assert.equal(lock.target, 'curseforge');
 });
 
-test('登记已有工程采用可用目录名和锁平台；移除后保留工程，最后一个 Target 无法移除', async t => {
+test('登记已有实例采用可用目录名和锁平台；移除后保留工程，最后一个实例无法移除', async t => {
   const root = await fixture(t);
   const project = 'packs/group/old-pack';
   const directory = path.join(root, project);
   await fs.mkdir(directory, { recursive: true });
   await initializeTarget(directory, { name: 'Existing', version: '2.0', mc: '1.21.1', loader: 'fabric',
     loaderVersion: '0.16.14', platform: 'curseforge' });
-  const selectRemove = [['Packsmith', '管理 Target'], ['管理 Target', '从工作区移除 Target']];
-  const steps = [['Packsmith', '管理 Target'], ['管理 Target', '登记已有工程'], ['选择已有 Pakku 工程', project],
+  const selectRemove = [['Packsmith', '管理工程'], ['管理工程', '停止维护实例']];
+  const steps = [['Packsmith', '管理工程'], ['管理工程', '登记已有实例'], ['选择已有实例目录', project],
     ['Packsmith', '检查与构建'], ['检查与构建 · old-pack', null], ...selectRemove,
-    ['选择要移除登记的 Target', 'old-pack（当前）'], ...selectRemove, ['管理 Target', null], ['Packsmith', '检查与构建'],
+    ['选择要移除登记的实例', 'old-pack（当前）'], ...selectRemove, ['管理工程', null], ['Packsmith', '检查与构建'],
     ['检查与构建 · first', null], ['Packsmith', null]];
   const states = [];
   const before = await fs.readFile(path.join(directory, 'pakku-lock.json'));
@@ -92,7 +120,7 @@ test('登记已有工程采用可用目录名和锁平台；移除后保留工�
     confirm(_, { section, facts }) {
       const attrs = Object.fromEntries(facts);
       if (section === 'REGISTER TARGET') {
-        assert.equal(attrs['Target ID'], 'old-pack');
+        assert.equal(attrs['实例 ID'], 'old-pack');
         assert.equal(attrs.Fabric, '0.16.14');
       } else {
         assert.equal(attrs.保留目录, project);
@@ -102,13 +130,13 @@ test('登记已有工程采用可用目录名和锁平台；移除后保留工�
     status: (_, message) => states.push(message),
   }));
   assert.deepEqual(steps, []);
-  assert.ok(states.some(line => line.includes('至少需要一个 Target')));
+  assert.ok(states.some(line => line.includes('至少需要一个实例')));
   const { targets } = JSON.parse(await fs.readFile(path.join(root, 'workspace.json')));
   assert.deepEqual(targets.map(t => t.id), ['first']);
   assert.deepEqual(await fs.readFile(path.join(directory, 'pakku-lock.json')), before);
 });
 
-test('切换 Target 时默认高亮当前工程，尚未选择时定位默认工程', async () => {
+test('切换实例时默认高亮当前工程，尚未选择时定位默认工程', async () => {
   const targets = [{ id: 'a', path: 'packs/a', artifacts: ['modrinth'] }, { id: 'b', path: 'packs/b', artifacts: ['curseforge'] }];
   const ui = { choose: (_, __, { initialIndex }) => initialIndex };
   assert.equal(await pickTarget('.', { targets, defaultTarget: 'a' }, targets[1], ui), targets[1]);
@@ -118,12 +146,12 @@ test('切换 Target 时默认高亮当前工程，尚未选择时定位默认工
 test('新建向导返回上一项保留输入，更换加载器后清空原加载器版本，取消不建目录', async t => {
   const root = await fixture(t);
   const answers = [
-    ['Target ID', '', 'bad ID'], ['Target ID', 'bad ID', 'winter'], ['Minecraft 版本', '', '1.20.1'],
+    ['实例 ID', '', 'bad ID'], ['实例 ID', 'bad ID', 'winter'], ['Minecraft 版本', '', '1.20.1'],
     ['Fabric 版本', '', 'custom-1'], ['Fabric 版本', 'custom-1', ''], ['Forge 版本', '', ''],
-    ['Minecraft 版本', '1.20.1', ''], ['Target ID', 'winter', ''],
+    ['Minecraft 版本', '1.20.1', ''], ['实例 ID', 'winter', ''],
   ];
-  const steps = [['Packsmith', '管理 Target'], ['管理 Target', '从零新建 Target'], ['选择 Mod Loader', 'Fabric'],
-    ['选择 Mod Loader', 'Forge'], ['选择 Mod Loader', null], ['管理 Target', null], ['Packsmith', null]];
+  const steps = [['Packsmith', '管理工程'], ['管理工程', '从零新建实例'], ['选择 Mod Loader', 'Fabric'],
+    ['选择 Mod Loader', 'Forge'], ['选择 Mod Loader', null], ['管理工程', null], ['Packsmith', null]];
   await runMenu(root, menu(steps, {
     ask(title, { initialValue }) {
       const [expected, before, after] = answers.shift();
@@ -131,7 +159,7 @@ test('新建向导返回上一项保留输入，更换加载器后清空原加�
       assert.equal(initialValue, before);
       return after;
     },
-    error: text => assert.match(text, /Target ID/),
+    error: text => assert.match(text, /实例 ID/),
     chooseMany: () => null,
   }));
   assert.deepEqual(answers, []);
@@ -146,7 +174,7 @@ test('导入 MRPACK 时可退回修改工程 ID 和来源，保留输入且不�
   const index = { formatVersion: 1, game: 'minecraft', name: 'Example', versionId: 'A1', files: [],
     dependencies: { minecraft: '1.20.1', 'fabric-loader': '0.16' } };
   await fs.writeFile(file, zipSync({ 'modrinth.index.json': Buffer.from(JSON.stringify(index)) }));
-  const steps = [['Packsmith', '管理 Target'], ['管理 Target', '从本地 MRPACK 导入'], ['管理 Target', null], ['Packsmith', null]];
+  const steps = [['Packsmith', '管理工程'], ['管理工程', '从本地 MRPACK 导入'], ['管理工程', null], ['Packsmith', null]];
   const answers = [['', '"' + file + '"'], ['', 'imported'], ['imported', ''], ['"' + file + '"', '']];
   await runMenu(root, menu(steps, {
     ask(_, { initialValue }) {
@@ -156,7 +184,7 @@ test('导入 MRPACK 时可退回修改工程 ID 和来源，保留输入且不�
     },
     chooseMany(_, labels, { steps }) {
       assert.deepEqual(labels, ['Modrinth (.mrpack)', '服务器包 (.zip)']);
-      assert.equal(Object.fromEntries(steps).工程, 'imported');
+      assert.equal(Object.fromEntries(steps).实例, 'imported');
       assert.equal(Object.fromEntries(steps).Fabric, '0.16');
       return null;
     },

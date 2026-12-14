@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { inspectTarget, validateMetadata } from './check.mjs';
 import { portablePath } from './content-policy.mjs';
 import { sha256 } from './pakku.mjs';
@@ -45,7 +46,7 @@ async function changeWorkspace(root, update) {
   try { await fs.mkdir(lock); }
   catch (error) {
     if (error.code !== 'EEXIST') throw error;
-    throw new Error('Target 登记正在修改或上次操作中断。请重试；若持续锁定，核对锁内 owner.json 和工作区后再移走 ' + lock);
+    throw new Error('实例登记正在修改或上次操作中断。请重试；若持续锁定，核对锁内 owner.json 和工作区后再移走 ' + lock);
   }
   const temp = path.join(root, '.workspace-' + randomUUID() + '.tmp');
   try {
@@ -54,7 +55,7 @@ async function changeWorkspace(root, update) {
     await fs.writeFile(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid }));
     async function unchanged() {
       if (!(await fs.readFile(await safePath(root, 'workspace.json'))).equals(original)) {
-        throw new Error('workspace.json 在本次操作期间已更改，请重新打开 Target 管理');
+        throw new Error('workspace.json 在本次操作期间已更改，请重新打开 工程管理');
       }
     }
     async function save(next) {
@@ -90,11 +91,21 @@ export function registerTarget(root, target) {
   });
 }
 
+export function setDefaultTarget(root, id, expected) {
+  return changeWorkspace(root, async (workspace, save) => {
+    if (!isDeepStrictEqual(workspace, expected)) throw new Error('workspace.json 已变化，请重新选择默认实例');
+    const next = { ...workspace };
+    if (id === null) delete next.defaultTarget;
+    else next.defaultTarget = id;
+    return save(validateWorkspace(next));
+  });
+}
+
 export function removeTarget(root, id) {
   return changeWorkspace(root, async (workspace, save) => {
     const targets = workspace.targets.filter(target => target.id !== id);
-    if (targets.length === workspace.targets.length) throw new Error('未登记此 Target: ' + id);
-    if (!targets.length) throw new Error('工作区至少要保留一个 Target，不能移除最后一个');
+    if (targets.length === workspace.targets.length) throw new Error('未登记此实例: ' + id);
+    if (!targets.length) throw new Error('工程至少要保留一个实例，不能移除最后一个');
     const next = { ...workspace, targets };
     if (workspace.defaultTarget === id) delete next.defaultTarget;
     return save(next);
@@ -110,7 +121,7 @@ async function requireNewDirectory(root, relative) {
     if (match !== part) throw new Error('目录已存在且大小写不同: ' + path.join(directory, match));
     directory = path.join(directory, part);
   }
-  throw new Error('路径已存在，请登记已有工程或选择其他目录: ' + relative);
+  throw new Error('路径已存在，请登记已有实例或选择其他目录: ' + relative);
 }
 
 async function rollBack(destination, installed, directories, hashes) {
@@ -173,7 +184,7 @@ export function createTarget(root, target, initialize, { withOverrides = false }
     } catch (error) {
       try { await rollBack(destination, installed, [...directories], info.hashes); }
       catch (rollbackError) {
-        throw new Error('Target 登记失败，请核对 ' + target.path + ': ' + rollbackError.message, { cause: error });
+        throw new Error('实例登记失败，请核对 ' + target.path + ': ' + rollbackError.message, { cause: error });
       }
       throw error;
     }

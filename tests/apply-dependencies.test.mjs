@@ -191,7 +191,7 @@ test('同批更新与移除按新版本的依赖关系判断，输出仍在引�
   }
 });
 
-test('在调用 Pakku 之前拒绝未核验的发布、冲突的来源、重复选择和不兼容 Target', async t => {
+test('在调用 Pakku 之前拒绝未核验的发布、冲突的来源、重复选择和不兼容实例', async t => {
   const badHash = { ...release, hashes: { ...release.hashes, sha1: '0'.repeat(40) } };
   const cases = [
     [[], { modrinth: { status: 'unverified' } }, [add], /缺少一致/],
@@ -201,7 +201,7 @@ test('在调用 Pakku 之前拒绝未核验的发布、冲突的来源、重复�
     [[library()], { modrinth: exact }, [{ ...add, action: 'replace', from: 'lib' }], /不对应/],
     [[old()], { modrinth: exact }, [add], /不对应/],
     [[], { modrinth: exact }, [add, add], /多次选择/],
-    [[], {}, [remove('missing')], /现有 Mod/],
+    [[], {}, [remove('missing')], /现有依赖/],
   ];
   for (const [initial, matches, ops, pattern] of cases) {
     const f = await fixture(t, initial, matches);
@@ -219,7 +219,7 @@ test('Pakku 的成功退出码不能掩盖错误版本、错误文件、缺失�
     [lock => { lock.projects.push(selected(), project('extra', 'X', 'X1', 'extra.jar')); }, /无关依赖/],
     [lock => { lock.projects = [selected()]; }, /意外移除/],
     [lock => { lock.projects[0].side = 'CLIENT'; lock.projects.push(selected()); }, /无关的原锁项目/],
-    [lock => { lock.mc_versions = ['1.20']; lock.projects.push(selected()); }, /Target 或版本/],
+    [lock => { lock.mc_versions = ['1.20']; lock.projects.push(selected()); }, /实例或版本/],
   ];
   for (const [mutation, pattern] of cases) {
     const f = await fixture(t, [library()]);

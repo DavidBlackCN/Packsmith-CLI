@@ -152,14 +152,15 @@ async function readCandidate(source, candidate, buffer, stats, jarCache) {
       }
       return { item };
     }
-    const hash = createHash('sha256');
+    const archive = ['resourcepack', 'shaderpack'].includes(item.kind) && /\.zip$/i.test(item.path);
+    const hashes = (archive ? ['sha256', 'sha1', 'sha512'] : ['sha256']).map(name => [name, createHash(name)]);
     const reviewText = item.kind !== 'config' && item.size <= maxTextSize && textExtension.test(item.path);
     let snapshot = reviewText ? Buffer.allocUnsafe(item.size) : null;
     await readChunks(handle, item.size, buffer, stats, (bytes, offset) => {
-      hash.update(bytes);
+      for (const [, hash] of hashes) hash.update(bytes);
       if (snapshot) bytes.copy(snapshot, offset);
     });
-    item.sha256 = hash.digest('hex');
+    for (const [name, hash] of hashes) item[name] = hash.digest('hex');
     stats.filesHashed++;
     if (snapshot) {
       if (snapshot.includes(0) || !isUtf8(snapshot)) snapshot = null;

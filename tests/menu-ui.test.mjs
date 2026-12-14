@@ -39,7 +39,7 @@ test('编号按显示顺序从一开始，只有单独的 0 返回', async t => 
 
 test('任务关键词优先于介绍文字，同名配置按路径恢复焦点', async t => {
   const { ui, input } = terminal(t, true);
-  const task = ui.choose('工作区', ['从实例采集', '管理 Mod 依赖'], {
+  const task = ui.choose('工作台', ['从实机采集', '管理当前实例'], {
     descriptions: [{ detail: '采集 Mod' }, { keywords: 'mod add' }],
   });
   input.write('mod\r');
@@ -59,8 +59,8 @@ test('配置差异按行着色，关闭颜色后保留原有标记并转义控�
   const diff = '--- a\n+++ b\n@@ -1 +1 @@\n-原值\n+新值\x1b[2J';
   const color = terminal(t, true);
   color.ui.writeDiff(diff);
-  assert.match(color.transcript(), /\x1b\[31m-原值/);
-  assert.match(color.transcript(), /\x1b\[32m\+新值\\x1b\[2J/);
+  assert.match(color.transcript(), /\x1b\[38;5;211m-原值/);
+  assert.match(color.transcript(), /\x1b\[38;5;44m\+新值\\x1b\[2J/);
   const plain = terminal(t, true, { NO_COLOR: '1' });
   plain.ui.writeDiff(diff);
   assert.equal(plain.transcript(), diff.replace('\x1b', '\\x1b') + '\n');
@@ -160,6 +160,58 @@ test('确认页首次回车为否，方向键明确选是后才能用回车同�
   const back = ui.confirm('应用这份预览？', view);
   input.write('0\r');
   assert.equal(await back, null);
+  const right = ui.confirm('应用这份预览？', view);
+  input.write('\x1b[C\r');
+  assert.equal(await right, true);
+  const left = ui.confirm('应用这份预览？', view);
+  input.write('\x1b[C\x1b[D\r');
+  assert.equal(await left, false);
+});
+
+test('详情滚动到末尾后按一次 PgUp 即可返回，改变焦点后回到首行', async t => {
+  const { ui, input, transcript } = terminal(t, true, { NO_COLOR: '1' });
+  const meta = Array.from({ length: 8 }, (_, i) => '第' + i + '行');
+  const task = ui.choose('依赖', ['A', 'B'], { descriptions: [{ meta }, { meta }] });
+  const range = () => Array.from(transcript().matchAll(/PgUp\/Dn +(\d+)–(\d+) \/ 9/g)).at(-1)?.slice(1);
+  input.write('\x1b[6~'.repeat(9));
+  assert.deepEqual(range(), ['6', '9']);
+  input.write('\x1b[5~');
+  assert.deepEqual(range(), ['5', '8']);
+  input.write('\x1b[B');
+  assert.deepEqual(range(), ['1', '4']);
+  input.write('\r');
+  assert.equal(await task, 1);
+});
+
+test('任务进度原位更新，消费额外回车，完成和出错时都释放键盘监听器', async t => {
+  const { ui, input, transcript } = terminal(t, true, { NO_COLOR: '1' });
+  const initial = input.listenerCount('keypress');
+  ui.setTarget('fabric-main');
+  const result = await ui.progress('检查更新 0 / 8', async (signal, report) => {
+    input.write('\r');
+    await setImmediate();
+    report('检查更新 7 / 8\x1b[2J');
+    assert.equal(signal.aborted, false);
+    return '完成';
+  });
+  assert.equal(result, '完成');
+  assert.match(transcript(), /实例 +fabric-main[\s\S]*检查更新 0 \/ 8[\s\S]*Esc\] 取消[\s\S]*检查更新 7 \/ 8\\x1b\[2J/);
+  assert.equal(input.listenerCount('keypress'), initial);
+  await assert.rejects(ui.progress('下一项', async () => { throw new Error('查询错误'); }), /查询错误/);
+  assert.equal(input.listenerCount('keypress'), initial);
+  const confirmation = ui.confirm('写入？');
+  input.write('\r');
+  assert.equal(await confirmation, false);
+});
+
+test('纯文本进度不打印终端按键，stdin 关闭时通知任务退出', async t => {
+  const { ui, input, transcript } = terminal(t, true, { TERM: 'dumb' });
+  const job = ui.progress('正在查询', signal => new Promise(resolve => {
+    signal.addEventListener('abort', resolve, { once: true });
+  }));
+  input.end();
+  await assert.rejects(job, MenuCancelled);
+  assert.equal(transcript(), '[work] 正在查询\n');
 });
 
 test('按 Esc 取消存档选择会回到菜单，保留上次采集', async t => {

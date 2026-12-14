@@ -4,7 +4,7 @@
 
 ## 在模板中使用
 
-首版随模板提供本地 npm 包。准备 Node.js 24、pnpm 10.28.2 和 Git 后，在模板中运行以下命令。
+当前预览版随模板提供本地 npm 包。准备 Node.js 24、pnpm 10.28.2 和 Git 后，在模板中运行以下命令。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -12,9 +12,13 @@ pnpm exec packsmith --version
 pnpm menu
 ```
 
-工作台提供实例采集、审查与应用、检查与构建、提交暂存改动、Target 管理和 Mod 管理。提交助手使用工程自身安装的 `czg`。如需构建，准备 Java 21，再运行 `pnpm bootstrap` 下载并校验工程指定的 Pakku。
+实机是启动器运行 Minecraft 的游戏目录。实例是整合包工程中登记的一个版本，对应 `workspace.json` 的一条 `targets` 记录。
 
-脚本和 CI 可直接调用 `pnpm exec packsmith <命令>`，或使用模板中的同名脚本。用 `pnpm mp help` 查看参数。采集和审查只读实例与工程，应用前请核对预览编号、目标路径和依赖变更。多 Target 工程可用 `--target <ID>` 指定审查或构建对象。
+工作台可从实机采集文件，对照实例、预览改动并在批准后写入。**管理工程**用于切换、新建、导入和登记实例，也可设置默认实例。**管理当前实例**支持按名称、项目链接或 ID 添加 Mod、资源包和光影，指定文件版本，以及勾选要更新或移除的项目。查询 CurseForge 需要环境变量 `CURSEFORGE_API_KEY`。
+
+依赖解析与构建需要 Java 21。用 `pnpm bootstrap` 下载并校验工程指定的 Pakku。提交助手使用工程自身安装的 `czg`，只处理已经暂存的改动。
+
+脚本和 CI 可直接调用 `pnpm exec packsmith <命令>`，或使用模板中的同名脚本。用 `pnpm mp help` 查看参数。多实例工程可用 `--target <ID>` 指定审查或构建对象。应用前请核对预览编号、目标路径和依赖变更。
 
 ## 开发与验证
 

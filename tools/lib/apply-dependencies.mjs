@@ -7,6 +7,7 @@ import { field } from './terminal.mjs';
 import { readJson, safePath } from './workspace.mjs';
 
 const platforms = ['modrinth', 'curseforge'];
+export const managedTypes = ['MOD', 'RESOURCE_PACK', 'SHADER'];
 const algorithms = ['sha512', 'sha256', 'sha1'];
 const fileId = release => String(release.versionId ?? release.fileId ?? '');
 const key = (platform, id) => platform + ':' + id;
@@ -29,10 +30,13 @@ export function describeLockedProject(project) {
   if (!project) return null;
   return {
     pakkuId: project.pakku_id, name: Object.values(project.name ?? project.slug ?? {})[0] ?? project.pakku_id,
-    projects: project.id, side: project.side ?? 'BOTH', links: project.pakku_links ?? [],
+    type: project.type, projects: project.id, side: project.side ?? 'BOTH', links: project.pakku_links ?? [],
     files: (project.files ?? []).map(f => ({
       platform: f.type, projectId: String(f.parent_id ?? project.id?.[f.type] ?? ''), fileId: String(f.id),
       fileName: f.file_name, size: f.size, hashes: f.hashes ?? {},
+      ...(f.date_published && { date: f.date_published }),
+      ...(f.release_type && { channel: f.release_type }),
+      ...(f.version && { version: f.version }),
     })),
   };
 }
@@ -44,11 +48,11 @@ function checkRelease(platform, release, item, lock) {
   const required = platform === 'modrinth' ? 'sha512' : 'sha1';
   if (!release.hashes?.[required] || !item[required] ||
       algorithms.some(a => release.hashes[a] && release.hashes[a] !== item[a])) {
-    throw new Error('发布文件哈希与实例采集不一致：' + item.path);
+    throw new Error('发布文件哈希与实机采集不一致：' + item.path);
   }
   if ((release.gameVersions?.length && !release.gameVersions.some(v => lock.mc_versions.includes(v))) ||
-      (release.loaders?.length && !release.loaders.some(v => Object.hasOwn(lock.loaders, v)))) {
-    throw new Error('发布文件与 Target 的 Minecraft 或 Loader 不兼容：' + item.path);
+      ((release.projectType ?? 'MOD') === 'MOD' && release.loaders?.length && !release.loaders.some(v => Object.hasOwn(lock.loaders, v)))) {
+    throw new Error('发布文件与实例的 Minecraft 或 Loader 不兼容：' + item.path);
   }
 }
 
@@ -59,7 +63,7 @@ async function planRequests(operations, resolveRelease, lock, before) {
     if (op.type !== 'dependency' || !['add', 'update', 'replace', 'remove'].includes(action)) throw new Error('无效的依赖操作');
     const from = before.byId.get(op.from);
     if (action !== 'add') {
-      if (!from || from.type !== 'MOD' || fromIds.has(op.from)) throw new Error('需要唯一的现有 Mod pakku_id：' + op.from);
+      if (!managedTypes.includes(from?.type) || fromIds.has(op.from)) throw new Error('需要唯一的现有依赖 pakku_id：' + op.from);
       fromIds.add(op.from);
     } else if (op.from !== undefined) throw new Error('add 不能同时指定 from');
     if (action === 'remove') {
@@ -71,6 +75,8 @@ async function planRequests(operations, resolveRelease, lock, before) {
     const { item, releases: knownReleases } = await resolveRelease(op);
     const release = knownReleases[platform];
     checkRelease(platform, release, item, lock);
+    const type = release.projectType ?? 'MOD';
+    if (!managedTypes.includes(type) || (from && from.type !== type)) throw new Error('依赖类型不支持或与原锁项目不一致');
     const identity = key(platform, release.projectId);
     if (destinations.has(identity)) throw new Error('同一平台项目被多次选择：' + identity);
     destinations.add(identity);
@@ -111,12 +117,12 @@ function verifyLockedRelease(project, platform, release, item, lock) {
   const files = (project?.files ?? []).filter(f => f.type === platform);
   const [file] = files;
   const required = platform === 'modrinth' ? 'sha512' : 'sha1';
-  if (project?.type !== 'MOD' || files.length !== 1 || String(file.id) !== fileId(release) || file.file_name !== release.fileName || file.size !== item.size ||
+  if (project?.type !== (release.projectType ?? 'MOD') || files.length !== 1 || String(file.id) !== fileId(release) || file.file_name !== release.fileName || file.size !== item.size ||
       (file.parent_id != null && String(file.parent_id) !== String(release.projectId)) ||
       file.hashes?.[required]?.toLowerCase() !== item[required] ||
       algorithms.some(a => file.hashes?.[a] && item[a] && file.hashes[a].toLowerCase() !== item[a]) ||
       (file.mc_versions?.length && !file.mc_versions.some(v => lock.mc_versions.includes(v))) ||
-      (file.loaders?.length && !file.loaders.some(v => Object.hasOwn(lock.loaders, v)))) {
+      (project.type === 'MOD' && file.loaders?.length && !file.loaders.some(v => Object.hasOwn(lock.loaders, v)))) {
     throw new Error('Pakku 未锁定已审查的兼容发布文件：' + platform + '/' + release.projectId + ':' + fileId(release));
   }
 }
@@ -250,7 +256,7 @@ export async function runDependencyOperations(root, stagedTargetDir, operations,
   const packs = await safePath(await fs.realpath(root), 'packs');
   const relative = path.relative(packs, dir);
   if (!relative || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative))) {
-    throw new Error('Pakku 依赖操作只能在 Target 的临时副本中执行');
+    throw new Error('Pakku 依赖操作只能在实例的临时副本中执行');
   }
   const lockPath = await safePath(dir, 'pakku-lock.json');
   const original = await readJson(lockPath);
@@ -263,18 +269,28 @@ export async function runDependencyOperations(root, stagedTargetDir, operations,
     const removed = new Set(requests.map(request => request.from));
     checkRemovedDependencies(before, projectIndex({ projects: [...before.byId.values()].filter(project => !removed.has(project)) }));
   }
-  const run = async args => requireSuccess(await pakku(root, dir, ['--yes', ...args], {
-    capture: true, execute: options.execute, java: options.java,
-  }));
+  const total = requests.filter(r => r.removeFirst).length + requests.filter(r => r.releases).length;
+  let completed = 0;
+  const run = async args => {
+    options.signal?.throwIfAborted();
+    const result = await pakku(root, dir, ['--yes', ...args], {
+      capture: true, execute: options.execute, java: options.java,
+    });
+    options.signal?.throwIfAborted();
+    requireSuccess(result);
+    options.onProgress?.(++completed, total);
+  };
   for (const { from, removeFirst } of requests) {
     if (!removeFirst) continue;
     const id = Object.values(from.id ?? {}).find(value => value != null && String(value).length);
     if (!id) throw new Error('原锁项目缺少可交给 Pakku 的平台 ID：' + from.pakku_id);
     await run(['rm', '--no-deps', '--', String(id)]);
   }
-  for (const { releases } of requests) {
+  for (const { platform: source, releases } of requests) {
     if (!releases) continue;
     const args = ['add', 'prj'];
+    const type = releases[source].projectType ?? 'MOD';
+    if (type !== 'MOD') args.push('--type', type);
     for (const [platform, release] of Object.entries(releases)) {
       args.push(platform === 'modrinth' ? '--mr' : '--cf', release.projectId + ':' + fileId(release));
     }
@@ -283,7 +299,7 @@ export async function runDependencyOperations(root, stagedTargetDir, operations,
   const current = await readJson(lockPath);
   const { projects: oldProjects, ...oldHeader } = original;
   const { projects: newProjects, ...newHeader } = current;
-  if (!isDeepStrictEqual(oldHeader, newHeader)) throw new Error('Pakku 改动了锁文件中的 Target 或版本信息');
+  if (!isDeepStrictEqual(oldHeader, newHeader)) throw new Error('Pakku 改动了锁文件中的实例或版本信息');
   return summarize(before, projectIndex(current), requests, current);
 }
 
@@ -292,7 +308,7 @@ export function prepareDependencies(root, stagedTargetDir, operations, context) 
     const reviewed = context.review.items.find(i => i.kind === 'mod' && i.path === op.path);
     const scanned = context.manifest.items.find(i => i.kind === 'mod' && i.path === op.path);
     if (!reviewed || !scanned || reviewed.sha256 !== scanned.sha256 || reviewed.platforms?.[op.platform]?.status !== 'exact') {
-      throw new Error('所选实例 JAR 缺少一致的采集和精确发布记录：' + op.path);
+      throw new Error('所选实机 JAR 缺少一致的采集和精确发布记录：' + op.path);
     }
     const item = await enrichJarFingerprints(context.manifest.source, scanned);
     const releases = Object.fromEntries(Object.entries(reviewed.platforms)

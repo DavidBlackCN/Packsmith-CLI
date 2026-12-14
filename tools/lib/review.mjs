@@ -25,7 +25,7 @@ export async function readManifest(root) {
 async function readInstanceManifest(root) {
   const manifest = await readManifest(root);
   if (typeof manifest.source !== 'string' || !path.isAbsolute(manifest.source)) {
-    throw new Error('采集清单中的实例路径无效，请重新运行 pnpm intake');
+    throw new Error('采集清单中的实机路径无效，请重新运行 pnpm intake');
   }
   return manifest;
 }
@@ -50,23 +50,36 @@ async function readMatchingReview(root, manifest, target) {
     return { reason: '采集与审查记录不一致，' + next };
   }
   if (review.target?.id !== target.id || review.target.path !== target.path) {
-    return { reason: '当前审查属于其他 Target，' + next };
+    return { reason: '当前审查属于其他实例，' + next };
   }
   return { review, bytes };
 }
 
+function sourceFingerprint(info, target) {
+  const files = Object.keys(info.hashes).sort().map(name => [name, info.hashes[name]]);
+  return createHash('sha256').update(JSON.stringify([target.artifacts, files])).digest('hex');
+}
+
 export async function readCurrentReview(root, manifest, target) {
   const result = await readMatchingReview(root, manifest, target);
-  if (result.review && !Array.isArray(result.review.conflicts)) {
+  if (!result.review) return result;
+  if (!Array.isArray(result.review.conflicts)) {
     return { reason: '审查缺少冲突记录，请重新运行 pnpm review --target ' + target.id };
   }
+  const saved = result.review.target;
+  const info = await inspectTarget(root, target);
+  const retry = '，请重新对照。可沿用本次实机采集。';
+  if (saved.lockSha256 !== info.hashes['pakku-lock.json']) return { reason: '实例锁文件已变化' + retry };
+  if (saved.configSha256 !== info.hashes['pakku.json']) return { reason: '实例的 Pakku 配置已变化' + retry };
+  if (!saved.sourceSha256) return { reason: '旧审查缺少实例文件校验信息' + retry };
+  if (saved.sourceSha256 !== sourceFingerprint(info, target)) return { reason: '实例文件或构建产物设置已变化' + retry };
   return result;
 }
 
 export async function readReviewEvidence(root, target) {
   const manifest = await readManifest(root);
   const { review, bytes, reason } = await readMatchingReview(root, manifest, target);
-  if (!review) throw new Error(reason ?? '缺少当前 Target 的审查，请先运行 pnpm review --target ' + target.id);
+  if (!review) throw new Error(reason ?? '缺少当前实例的审查，请先运行 pnpm review --target ' + target.id);
   return { manifest, review, reviewBytes: bytes, target };
 }
 
@@ -194,7 +207,8 @@ export async function reviewIntake(root, target, { offline = false, curseforgeKe
   const review = {
     schema: 1, scanId: manifest.scanId, reviewedAt: new Date().toISOString(), offline,
     target: { id: target.id, path: target.path, platform: info.lock.target, mcVersions: info.lock.mc_versions,
-      loaders: info.lock.loaders, lockSha256: info.hashes['pakku-lock.json'], configSha256: info.hashes['pakku.json'] },
+      loaders: info.lock.loaders, lockSha256: info.hashes['pakku-lock.json'], configSha256: info.hashes['pakku.json'],
+      sourceSha256: sourceFingerprint(info, target) },
     items, conflicts, issues,
   };
   await publish(root, review);

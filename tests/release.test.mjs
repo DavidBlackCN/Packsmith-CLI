@@ -122,7 +122,7 @@ test('任意合法标签按原拼写发布；多目标按标签内容提示手�
   const b = await fixture(t, { multi: true });
   assert.deepEqual((await selectRelease(b.root, { tag, event: 'push' })).targets, ['fabric', 'other']);
   assert.equal((await selectRelease(b.root, { tag, event: 'workflow_dispatch', targetId: 'other' })).target.id, 'other');
-  await assert.rejects(selectRelease(b.root, { tag, event: 'workflow_dispatch', targetId: 'not-in-tag' }), /选择 Target/);
+  await assert.rejects(selectRelease(b.root, { tag, event: 'workflow_dispatch', targetId: 'not-in-tag' }), /选择实例/);
 });
 
 test('轻量标签及附注标签解析到实际提交，仅 POST 草稿和清单指定的附件', async t => {
@@ -194,7 +194,7 @@ test('受信工作流通过 npm 包选择并校验嵌套标签工程，发布验
   assert.match((await invoke('verify')).stderr, /包内版本/);
 });
 
-test('按 Target 支持单独的 CurseForge 或 serverpack；有清单的格式必须核对包内版本', async t => {
+test('按实例支持单独的 CurseForge 或 serverpack；有清单的格式必须核对包内版本', async t => {
   for (const kind of ['curseforge', 'modrinth', 'serverpack']) {
     const f = await fixture(t, { kinds: [kind] });
     if (kind === 'serverpack') {

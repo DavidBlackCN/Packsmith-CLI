@@ -112,7 +112,7 @@ async function verifyArtifacts(target, loader, version) {
     }
     const probes = Object.keys(entries).filter(name => path.posix.basename(name).startsWith('target-probe-'));
     const probe = (mrpack ? 'overrides/' : '') + `config/target-probe-${target.id}.txt`;
-    assert.deepEqual(probes, [probe], '构建混入了其他 Target 的文件');
+    assert.deepEqual(probes, [probe], '构建混入了其他实例的文件');
   }
 }
 
@@ -142,8 +142,8 @@ try {
   cli('check');
   cli('build');
   await verifyArtifacts(primary, 'fabric-loader', '0.16.14');
-  assert.deepEqual(await snapshot(packs), singleBefore, '单 Target 检查或构建改动了源文件');
-  console.log('单 Target 的默认选择、MRPACK 与服务端 ZIP 验证通过。');
+  assert.deepEqual(await snapshot(packs), singleBefore, '单实例检查或构建改动了源文件');
+  console.log('单实例的默认选择、MRPACK 与服务端 ZIP 验证通过。');
 
   // Keep the first build apart so it cannot satisfy checks on the next one.
   await fs.rename(path.join(root, 'dist'), path.join(root, 'single-target-dist'));
@@ -152,7 +152,7 @@ try {
   const listing = cli('targets');
   assert.ok(listing.includes(primary.id) && listing.includes(other.id));
   const multiBefore = await snapshot(packs);
-  const menuChoices = ['检查与构建', '检查多个 Target', '检查与构建', '构建多个 Target', null];
+  const menuChoices = ['检查与构建', '检查多个实例', '检查与构建', '构建多个实例', null];
   const batchLog = [];
   await runMenu(root, {
     choose(title, labels) {
@@ -173,8 +173,8 @@ try {
   assert.ok(batchLog.includes('构建成功：' + primary.id + '、' + other.id));
   await verifyArtifacts(primary, 'fabric-loader', '0.16.14');
   await verifyArtifacts(other, 'neoforge', '21.1.172');
-  assert.deepEqual(await snapshot(packs), multiBefore, '双 Target 检查或构建改动了源文件');
-  console.log('双 Target 的显式选择、Loader、覆盖文件侧别和产物隔离验证通过。');
+  assert.deepEqual(await snapshot(packs), multiBefore, '双实例检查或构建改动了源文件');
+  console.log('双实例的显式选择、Loader、覆盖文件侧别和产物隔离验证通过。');
 
   const fresh = { id: 'fabric-1.20.1', path: 'packs/fabric-1.20.1', artifacts: ['modrinth', 'serverpack'] };
   await createTarget(root, fresh, dir => initializeTarget(dir, {
@@ -187,7 +187,7 @@ try {
   const report = await readJson(path.join(output, build, 'build-report.json'));
   assert.deepEqual(report.dependencies, { minecraft: '1.20.1', 'fabric-loader': '0.16.14' });
   assert.deepEqual(report.artifacts.map(file => file.kind), fresh.artifacts);
-  console.log('新建的空 Target 已登记，首次构建的 MRPACK 和服务端 ZIP 验证通过。');
+  console.log('新建的空实例已登记，首次构建的 MRPACK 和服务端 ZIP 验证通过。');
   await verifyApprovedFeature(root, primary, other, cli, reviewFromMenu);
 } finally {
   assert.equal(path.dirname(root), temp);

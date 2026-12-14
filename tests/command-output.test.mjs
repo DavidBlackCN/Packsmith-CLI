@@ -86,8 +86,8 @@ test('Preview 与 Apply 使用同一完整编号，区分所选变更、实际�
 test('Targets 区分显式默认、唯一可选和需要 --target，Check 统计覆盖映射，Build 展示实际附件', () => {
   const second = { id: 'other', path: 'packs/other', artifacts: ['curseforge'] };
   const targets = workspace => render(write => printTargets(workspace, write));
-  assert.match(targets({ targets: [target] }), /唯一 Target，自动选中/);
-  assert.match(targets({ targets: [target, second], defaultTarget: 'other' }), /other  （已配置默认 Target）/);
+  assert.match(targets({ targets: [target] }), /唯一实例，自动选中/);
+  assert.match(targets({ targets: [target, second], defaultTarget: 'other' }), /other  （已配置默认实例）/);
   const multiple = targets({ targets: [target, second] });
   assert.ok(multiple.includes('--target') && !multiple.includes('已配置默认'));
   const info = { lock: { mc_versions: ['1.21.1'], loaders: { fabric: '0.16.14' } }, mapping: [{ side: 'common' }, { side: 'server' }] };
@@ -114,7 +114,7 @@ test('批准摘要按实际变更和连带依赖汇总，不用提案操作数�
     dependencies: { changes: [{ direct: true }, { direct: false }, { direct: false }] },
   };
   assert.deepEqual(Object.fromEntries(approvalFacts(target, { plan, id })), {
-    Target: 'fabric', 写入目录: 'packs/fabric', 预览编号: id, 所选功能: '1 项',
+    实例: 'fabric', 写入目录: 'packs/fabric', 预览编号: id, 所选功能: '1 项',
     文件变更: '新增 1 · 修改 1 · 移除 1', 依赖变更: '直接 1 · 连带 2',
   });
 });

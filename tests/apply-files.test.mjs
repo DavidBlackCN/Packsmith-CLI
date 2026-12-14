@@ -58,7 +58,7 @@ async function fixture(t) {
   return { directory, stage, prepare, source, manifest, archive };
 }
 
-test('仅在 Target 副本写入批准的全文与选中的目录覆盖项，尊重原侧别', async t => {
+test('仅在实例副本写入批准的全文与选中的目录覆盖项，尊重原侧别', async t => {
   const { directory, stage, prepare, source } = await fixture(t);
   const ops = [
     operation(recipe, officialRecipe, 'common', { content: 'base();\nkeep();\n' }),
@@ -136,7 +136,7 @@ test('已有源被改动或新增位置已有文件时要求重新审查', async
   await assert.rejects(prepare(operation(recipe, officialRecipe)), /重新审查/);
 });
 
-test('Git 可收集 Target 自定义覆盖中的 JAR、ZIP 与嵌套素材，排除构建与玩家数据', async t => {
+test('Git 可收集实例自定义覆盖中的 JAR、ZIP 与嵌套素材，排除构建与玩家数据', async t => {
   const { directory } = await fixture(t);
   const repo = path.resolve(directory, '../..');
   const options = { cwd: repo, encoding: 'utf8', windowsHide: true };

@@ -3,12 +3,12 @@ import { createInterface } from 'node:readline';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { stripVTControlCharacters } from 'node:util';
-import { renderHome } from '../tools/menu-home.mjs';
+import { homeActions, renderHome } from '../tools/menu-home.mjs';
 import { createMenuUi, MenuCancelled, switchTarget } from '../tools/menu-ui.mjs';
 
-const home = { version: '3.0.0-dev.0', workspace: '我的整合包', target: 'fabric-test' };
-const labels = ['从实例采集', '审查与应用', '检查与构建', '提交已暂存的改动'];
-const descriptions = ['记录候选文件', '对照所选功能', '导出当前 Target', '提交暂存内容'];
+const home = { version: '3.0.0-dev.2', workspace: '我的整合包', target: 'fabric-test' };
+const labels = homeActions.map(action => action.label);
+const descriptions = homeActions.map(action => action.detail);
 const options = labels.map((text, index) => ({ text, index, detail: descriptions[index] }));
 
 function homeTerminal(t) {
@@ -95,20 +95,22 @@ test('Esc 离开主页后可再次进入，Ctrl+C 释放 raw mode 与 resize 监
   assert.deepEqual(f.listeners(), [0, 0]);
 });
 
-test('即时搜索按名称前缀排序，Esc 先清搜索，返回原任务；Tab 可从首页切换工程', async t => {
+test('即时搜索按名称前缀排序，Esc 先清搜索，返回筛选前所在任务；Tab 可从首页切换实例', async t => {
   const f = homeTerminal(t);
   const first = f.open();
   f.input.write('3\r');
   assert.equal(await first, 2);
   const second = f.open();
   assert.ok(f.takeOutput().includes(f.frame(2)));
+  f.input.write('\x1b[B');
+  assert.ok(f.takeOutput().includes(f.frame(3)));
   f.input.write('采集');
   assert.match(f.takeOutput(), /筛选 +\/采集/);
   f.input.write('\x1b');
   await new Promise(resolve => setTimeout(resolve,150));
-  assert.ok(f.takeOutput().includes(f.frame(2)));
+  assert.ok(f.takeOutput().includes(f.frame(3)));
   f.input.write('\r');
-  assert.equal(await second,2);
+  assert.equal(await second,3);
   const choose = f.ui.choose('Mod',['Entity Culling','Lithium']);
   f.input.write('li\r');
   assert.equal(await choose,1);

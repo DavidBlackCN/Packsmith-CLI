@@ -2,95 +2,176 @@ import { curseforgeRelease, modrinthRelease } from './review-platforms.mjs';
 
 const loaderIds = { forge: 1, cauldron: 2, liteloader: 3, fabric: 4, quilt: 5, neoforge: 6 };
 const userAgent = 'DavidBlackCN/Packsmith/3 (https://github.com/DavidBlackCN/Packsmith)';
+const modrinthTypes = new Map([['mod', 'MOD'], ['resourcepack', 'RESOURCE_PACK'], ['shader', 'SHADER']]);
+const curseforgeTypes = new Map([[6, 'MOD'], [12, 'RESOURCE_PACK'], [6552, 'SHADER']]);
+const curseforgeRoutes = new Map([['mc-mods', 6], ['texture-packs', 12], ['shaders', 6552]]);
+const extensions = new Map([['MOD', /\.jar$/i], ['RESOURCE_PACK', /\.zip$/i], ['SHADER', /\.zip$/i]]);
+const slugPattern = /^[a-zA-Z0-9_-]+$/;
 
-function identifier(platform, input) {
-  let value = input.trim();
-  if (value.startsWith('https://')) {
-    const link = new URL(value);
-    const expected = platform === 'modrinth' ? /^(?:www\.)?modrinth\.com$/ : /^(?:www\.)?curseforge\.com$/;
-    const route = platform === 'modrinth' ? /^\/mod\/([^/]+)\/?$/ : /^\/minecraft\/mc-mods\/([^/]+)\/?$/;
-    value = expected.test(link.hostname) && link.pathname.match(route)?.[1] || '';
+function projectInput(platform, input) {
+  const value = input.trim();
+  if (!value) throw new Error('请输入项目名称、ID、slug 或项目主页链接');
+  if (!/^(?:\w+:\/\/|\/\/|(?:www\.)?(?:modrinth|curseforge)\.com\/)/i.test(value)) return { value };
+  const link = URL.parse(value);
+  if (link?.protocol === 'https:' && !link.username && !link.password && !link.port &&
+      link.hostname.replace(/^www\./, '') === platform + '.com') {
+    const path = link.pathname.match(platform === 'modrinth' ? /^\/([^/]+)\/([\w-]+)\/?$/ :
+      /^\/minecraft\/([^/]+)\/([\w-]+)\/?$/);
+    if (path && (platform === 'modrinth' ? modrinthTypes.has(path[1]) || path[1] === 'project' : curseforgeRoutes.has(path[1]))) {
+      return { route: path[1], value: path[2] };
+    }
   }
-  if (!/^[a-zA-Z0-9_-]+$/.test(value)) throw new Error('请输入所选平台的 Mod 项目 ID、slug 或项目主页链接');
-  return value;
+  throw new Error('请输入所选平台的 Mod、资源包或光影项目主页链接');
 }
 
-function primaryJar(version) {
-  const files = version.files?.filter(file => /\.jar$/i.test(file.filename));
-  const primary = files?.filter(file => file.primary);
-  return primary?.length === 1 ? primary[0] : files?.length === 1 ? files[0] : null;
-}
-
-export function validReleaseFile(platform, release) {
-  return typeof release?.fileName === 'string' && /\.jar$/i.test(release.fileName) &&
-    Number.isSafeInteger(release.size) && release.size > 0 &&
-    (platform === 'modrinth' ? /^[a-f0-9]{128}$/i.test(release.hashes?.sha512 ?? '') :
-      platform === 'curseforge' && /^[a-f0-9]{40}$/i.test(release.hashes?.sha1 ?? ''));
-}
-
-export async function listCompatibleReleases(platform, input, lock, {
-  fetchImpl = fetch, curseforgeKey = process.env.CURSEFORGE_API_KEY,
-} = {}) {
+function api(platform, { fetchImpl = fetch, curseforgeKey = process.env.CURSEFORGE_API_KEY, signal } = {}) {
   if (!['modrinth', 'curseforge'].includes(platform)) throw new Error('请选择 Modrinth 或 CurseForge');
-  const id = identifier(platform, input);
-  const loaders = Object.keys(lock.loaders);
-  if (!loaders.length) throw new Error('此 Target 未声明 Mod 加载器');
   const headers = { Accept: 'application/json', 'User-Agent': userAgent };
   const base = platform === 'modrinth' ? 'https://api.modrinth.com/v2' : 'https://api.curseforge.com/v1';
   if (platform === 'curseforge') {
     if (!curseforgeKey) throw new Error('查询 CurseForge 需要环境变量 CURSEFORGE_API_KEY');
     headers['x-api-key'] = curseforgeKey;
   }
-  async function query(route, params) {
+  return async function query(route, params, allowMissing = false) {
+    signal?.throwIfAborted();
     const url = new URL(base + route);
     if (params) url.search = new URLSearchParams(params).toString();
-    const response = await fetchImpl(url, { headers, redirect: 'error', signal: AbortSignal.timeout(15000) });
+    const timeout = AbortSignal.timeout(15000);
+    const response = await fetchImpl(url, { headers, redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+    if (response.status === 404 && allowMissing) return null;
     if (!response.ok) throw new Error(platform + ' 查询失败，HTTP ' + response.status);
     return response.json();
-  }
+  };
+}
+
+function modrinthProject(project, exact) {
+  const type = modrinthTypes.get(project.project_type);
+  const id = exact ? project.id : project.project_id;
+  if (!type || !id || !/^[a-zA-Z0-9]+$/.test(id)) return null;
+  return { platform: 'modrinth', id, name: project.title, author: project.author, slug: project.slug, type, exact };
+}
+
+function curseforgeProject(project, exact) {
+  const type = curseforgeTypes.get(project.classId);
+  if (!type || project.gameId !== 432 || !Number.isSafeInteger(project.id) || project.id < 1) return null;
+  return { platform: 'curseforge', id: String(project.id), name: project.name, author: project.authors?.[0]?.name,
+    slug: project.slug, type, exact };
+}
+
+async function resolveProjects(platform, input, query, allowSearch) {
+  const { value, route } = projectInput(platform, input);
   if (platform === 'modrinth') {
-    const project = await query('/project/' + id);
-    if (project.project_type !== 'mod' || !/^[a-zA-Z0-9]+$/.test(project.id)) throw new Error('Modrinth 条目不是 Mod 项目');
-    const versions = await query('/project/' + project.id + '/version', {
-      game_versions: JSON.stringify(lock.mc_versions), loaders: JSON.stringify(loaders),
-    });
-    const releases = [];
-    for (const version of versions) {
-      if (version.project_id !== project.id || !version.game_versions?.some(v => lock.mc_versions.includes(v)) ||
-          !version.loaders?.some(v => loaders.includes(v))) continue;
-      const file = primaryJar(version);
-      if (!file?.hashes?.sha512) continue;
-      const release = modrinthRelease(version, file);
-      if (validReleaseFile(platform, release)) releases.push({ ...release, date: version.date_published, channel: version.version_type });
+    if (slugPattern.test(value)) {
+      const data = await query('/project/' + value, undefined, allowSearch && !route);
+      if (data) {
+        const type = modrinthTypes.get(route);
+        const result = modrinthProject(data, true);
+        if (!result || (type && result.type !== type)) throw new Error('该 Modrinth 项目不属于指定的 Mod、资源包或光影类别');
+        return [result];
+      }
     }
-    return { name: project.title, id: project.id, releases };
+    if (!allowSearch) return [];
+    const facets = JSON.stringify([[...modrinthTypes.keys()].map(key => 'project_type:' + key)]);
+    const { hits } = await query('/search', { query: value, facets, limit: 50 });
+    return hits.map(hit => modrinthProject(hit, false)).filter(Boolean);
   }
-  const project = /^\d+$/.test(id) ? (await query('/mods/' + id)).data :
-    (await query('/mods/search', { gameId: 432, classId: 6, slug: id })).data.find(mod => mod.slug === id);
-  if (project?.gameId !== 432 || project.classId !== 6 || !Number.isSafeInteger(project.id)) {
-    throw new Error('未找到对应的 Minecraft CurseForge Mod 项目');
+  if (!route && /^\d+$/.test(value)) {
+    const { data } = await query('/mods/' + value);
+    const project = curseforgeProject(data, true);
+    if (!project || project.id !== value) throw new Error('未找到对应的 Minecraft CurseForge Mod、资源包或光影项目');
+    return [project];
   }
+  if (slugPattern.test(value)) {
+    const slug = value.toLowerCase();
+    const classId = curseforgeRoutes.get(route);
+    const { data } = await query('/mods/search', { gameId: 432, slug, ...(classId ? { classId } : {}), pageSize: 50 });
+    const results = data.filter(mod => mod.slug === slug && (!classId || classId === mod.classId))
+      .map(mod => curseforgeProject(mod, true)).filter(Boolean);
+    if (results.length || route) return results;
+  }
+  if (!allowSearch) return [];
+  const { data } = await query('/mods/search', { gameId: 432, searchFilter: value, pageSize: 50 });
+  return data.map(mod => curseforgeProject(mod, false)).filter(Boolean);
+}
+
+export async function searchProjects(platform, input, options) {
+  return resolveProjects(platform, input, api(platform, options), true);
+}
+
+export function validReleaseFile(platform, release) {
+  const extension = extensions.get(release?.projectType ?? 'MOD');
+  return !!extension && typeof release?.fileName === 'string' && extension.test(release.fileName) &&
+    !/[/\\\0]/.test(release.fileName) && Number.isSafeInteger(release.size) && release.size > 0 &&
+    (platform === 'modrinth' ? /^[a-f0-9]{128}$/i.test(release.hashes?.sha512 ?? '') :
+      platform === 'curseforge' && /^[a-f0-9]{40}$/i.test(release.hashes?.sha1 ?? ''));
+}
+
+export function isCompatibleRelease(release, lock) {
+  const type = release.projectType ?? 'MOD';
+  // Resource packs and shaders declare runtimes like minecraft or iris, independent of the instance mod loader.
+  return extensions.has(type) && release.gameVersions?.some(v => lock.mc_versions.includes(v)) === true &&
+    (type !== 'MOD' || release.loaders?.some(v => Object.hasOwn(lock.loaders, v)) === true);
+}
+
+async function modrinthReleases(query, project, lock) {
+  const versions = await query('/project/' + project.id + '/version', {
+    game_versions: JSON.stringify(lock.mc_versions),
+    ...(project.type === 'MOD' ? { loaders: JSON.stringify(Object.keys(lock.loaders)) } : {}),
+  });
+  const releases = [];
+  for (const version of versions) {
+    if (version.project_id !== project.id || !version.id) continue;
+    const files = version.files?.filter(file => extensions.get(project.type).test(file.filename));
+    const primary = files?.filter(file => file.primary);
+    const file = primary?.length === 1 ? primary[0] : files?.length === 1 ? files[0] : null;
+    if (!file?.hashes?.sha512) continue;
+    const release = { ...modrinthRelease(version, file), projectType: project.type,
+      date: version.date_published, channel: version.version_type };
+    if (validReleaseFile('modrinth', release) && isCompatibleRelease(release, lock)) releases.push(release);
+  }
+  return releases;
+}
+
+async function curseforgeReleases(query, project, lock) {
+  const loaders = project.type === 'MOD' ? Object.keys(lock.loaders).filter(v => Object.hasOwn(loaderIds, v)) : [null];
   const releases = new Map();
   for (const gameVersion of lock.mc_versions) {
     for (const loader of loaders) {
-      if (!Object.hasOwn(loaderIds, loader)) continue;
       for (let index = 0; index < 10000;) {
         const { data, pagination } = await query('/mods/' + project.id + '/files', {
-          gameVersion, modLoaderType: loaderIds[loader], index, pageSize: 50,
+          gameVersion, ...(loader ? { modLoaderType: loaderIds[loader] } : {}), index, pageSize: 50,
         });
         for (const file of data) {
-          if (file.modId !== project.id || file.isAvailable === false || !file.gameVersions?.includes(gameVersion) ||
-              !file.gameVersions.some(tag => tag.toLowerCase() === loader) || !file.hashes?.some(h => h.algo === 1)) continue;
-          const release = curseforgeRelease(file);
-          release.gameVersions = file.gameVersions.filter(v => lock.mc_versions.includes(v));
-          if (validReleaseFile(platform, release)) releases.set(file.id, { ...release, date: file.fileDate,
-            channel: ['','release','beta','alpha'][file.releaseType] });
+          if (String(file.modId) !== project.id || (file.gameId !== undefined && file.gameId !== 432) ||
+              !Number.isSafeInteger(file.id) || file.id < 1 || file.isAvailable === false ||
+              !file.gameVersions?.includes(gameVersion) || !file.hashes?.some(h => h.algo === 1 && h.value)) continue;
+          const release = { ...curseforgeRelease(file), projectType: project.type,
+            gameVersions: file.gameVersions.filter(v => lock.mc_versions.includes(v)),
+            date: file.fileDate, channel: ['', 'release', 'beta', 'alpha'][file.releaseType] };
+          if (validReleaseFile('curseforge', release) && isCompatibleRelease(release, lock)) releases.set(file.id, release);
         }
         index += data.length;
-        if (!data.length || index >= (pagination?.totalCount ?? index)) break;
-        if (index >= 10000) throw new Error('符合条件的文件超过 CurseForge 分页上限');
+        if (index >= (pagination?.totalCount ?? index)) break;
+        if (!data.length || index >= 10000) throw new Error('CurseForge 分页未能返回全部符合条件的文件');
       }
     }
   }
-  return { name: project.name, id: String(project.id), releases: [...releases.values()].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '')) };
+  return [...releases.values()];
+}
+
+export async function listCompatibleReleases(platform, input, lock, options) {
+  const query = api(platform, options);
+  // Never search by name when resolving a locked ID or a user-selected project.
+  const projects = typeof input === 'string' ? await resolveProjects(platform, input, query, false) : [input];
+  if (projects.length !== 1) throw new Error(projects.length ? '存在多个同名项目，请先选择具体项目' : '未找到对应项目');
+  const [project] = projects;
+  const idPattern = platform === 'modrinth' ? /^[a-zA-Z0-9]+$/ : /^\d+$/;
+  if (project?.platform !== platform || !extensions.has(project.type) || !project.id || !idPattern.test(project.id)) {
+    throw new Error('项目 ID、平台或类别无效');
+  }
+  if (project.type === 'MOD' && !Object.keys(lock.loaders).length) throw new Error('此实例未声明 Mod 加载器');
+  const releases = await (platform === 'modrinth' ? modrinthReleases : curseforgeReleases)(query, project, lock);
+  releases.sort((a, b) => (b.channel === 'release') - (a.channel === 'release') ||
+    (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
+  return { name: project.name, id: project.id, type: project.type, releases };
 }

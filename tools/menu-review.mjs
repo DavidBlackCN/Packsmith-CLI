@@ -8,8 +8,8 @@ import { configPreviewFromMenu, fileSummary } from './menu-configs.mjs';
 
 const current = '.intake/current/';
 const comparisonLabels = {
-  unmapped: '新增候选（Target 未映射）',
-  same: '与 Target 相同',
+  unmapped: '新增候选（实例未映射）',
+  same: '与实例相同',
   different: '内容已变更',
   mixed: '不同映射的对照结果不一致',
   locked: 'Pakku 已锁定相同文件',
@@ -55,26 +55,25 @@ async function showDiff(directory, write) {
 }
 
 export async function reviewFromMenu(root, target, ui, ensurePakku) {
-  const manifest = await readManifest(root);
   const status = ui.status ?? ((_, text) => ui.write(text));
-  const context = 'Target ' + field(target.id);
-  const { review: existing, reason } = await readCurrentReview(root, manifest, target);
-  if (reason) status('warn', field(reason));
-  let review = existing;
+  const context = '实例 ' + field(target.id);
   for (;;) {
+    const manifest = await readManifest(root);
+    let { review, reason } = await readCurrentReview(root, manifest, target);
     const choices = ['联网审查（查询 Mod 来源）', '离线审查（只用本地证据）'];
-    const descriptions = ['查询候选 JAR 的平台发布记录。', '对照已采集的文件、Target 和锁文件。'];
+    const descriptions = ['查询候选 JAR 的平台发布记录。', '对照已采集的文件、实例和锁文件。'];
     if (review) {
       choices.unshift('使用已有审查' + (review.offline ? '（离线）' : '（联网）'));
       descriptions.unshift('读取已保存的 .intake/current/review.json。');
     }
     const choice = await ui.choose('如何审查本次采集？', choices,
-      { section: 'REVIEW MODE', context: context + ' · 采集 ' + field(manifest.scanId), descriptions });
+      { section: 'REVIEW MODE', context: context + ' · 采集批次 ' + field(manifest.scanId),
+        notice: reason, descriptions });
     if (choice === null) return;
     const offline = choice === choices.length - 1;
     const reuse = review && choice === 0;
     if (!reuse) {
-      status('progress', offline ? '正在对照本地证据…' : '正在对照 Target 并查询 Mod 来源…');
+      status('progress', offline ? '正在对照本地证据…' : '正在对照实例并查询 Mod 来源…');
       review = await reviewIntake(root, target, { offline });
     }
     printReview(target, review, ui.write, { compact: true });
@@ -83,7 +82,7 @@ export async function reviewFromMenu(root, target, ui, ensurePakku) {
     for (const item of changed.slice(0, 5)) {
       const state = item.comparison.status;
       const summary = item.kind === 'config' ? fileSummary(item) : field(item.path) + '  ' + field(comparisonLabels[state] ?? state);
-      ui.write('  ' + summary + (item.enabled === false ? '（实例中已停用）' : ''));
+      ui.write('  ' + summary + (item.enabled === false ? '（实机中已停用）' : ''));
     }
     if (changed.length > 5) ui.write('其余 ' + (changed.length - 5) + ' 项见审查报告。');
     if (await selectChanges(root, target, review, ui, ensurePakku, status, context)) return;
@@ -107,9 +106,9 @@ async function selectChanges(root, target, review, ui, ensurePakku, status, cont
       printSelection(target, preview, true, ui.write);
       if (!preview.plan.changes.length) continue;
       await showDiff(preview.directory, ui.writeDiff ?? ui.write);
-      if (!await ui.confirm('将这份预览写入正式 Target 并构建？', {
+      if (!await ui.confirm('将这份预览写入正式实例并构建？', {
         section: 'APPLY', facts: approvalFacts(target, preview),
-        warning: '确认后将复核源文件与 Target，写入上述改动并构建。',
+        warning: '确认后将复核源文件与实例，写入上述改动并构建。',
         noLabel: '否，返回', yesLabel: '是，写入并构建',
       })) continue;
       if (!await ensurePakku()) continue;
