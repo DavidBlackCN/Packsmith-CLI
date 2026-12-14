@@ -3,14 +3,14 @@ import { listCompatibleReleases, searchProjects } from './lib/dependency-catalog
 import { applyDirectDependencies, listLockedDependencies, prepareDirectDependencies } from './lib/direct-dependencies.mjs';
 import { field } from './lib/terminal.mjs';
 import { MenuCancelled } from './menu-ui.mjs';
-import { checkUpdates } from './menu-updates.mjs';
+import { checkUpdates } from './lib/dependency-updates.mjs';
 
 const platformNames = { modrinth: 'Modrinth', curseforge: 'CurseForge' };
 const kinds = { MOD: 'Mod', RESOURCE_PACK: '资源包', SHADER: '光影' };
 const sides = { BOTH: '两端', CLIENT: '客户端', SERVER: '服务端' };
 const version = file => file.version || file.displayName || file.fileName;
 
-function ruleText(rule) {
+export function ruleText(rule) {
   return [rule.key, rule.side && '侧别 ' + rule.side, rule.update_strategy && '更新策略 ' + rule.update_strategy].filter(Boolean).join(' · ');
 }
 
@@ -24,7 +24,7 @@ function details(project) {
   ] };
 }
 
-async function runTask(ui, title, action) {
+export async function runTask(ui, title, action) {
   try {
     if (ui.progress) return await ui.progress(title, action);
     ui.status('progress', title);
@@ -36,7 +36,7 @@ async function runTask(ui, title, action) {
   }
 }
 
-async function chooseProject(ui, context, matches, input) {
+export async function chooseProject(ui, context, matches, input) {
   const index = await ui.choose('选择项目  ·  ' + input, matches.map(p => p.name), {
     section: 'DEP RESULTS', context, descriptions: matches.map(p => ({
       detail: [p.author || '未知作者', platformNames[p.platform], kinds[p.type]].join('  ·  '),

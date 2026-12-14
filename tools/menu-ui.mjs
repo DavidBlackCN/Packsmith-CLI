@@ -164,7 +164,7 @@ export function createMenuUi({ input = process.stdin, output = process.stdout, s
     return preserveWhitespace ? answer : answer.trim();
   }
 
-  async function select(title, labels, { multiple = false, backLabel = '返回', descriptions = [],
+  async function select(title, labels, { multiple = false, allowEmpty = false, backLabel = '返回', descriptions = [],
     home, section = 'SELECT', context = '', notice, confirm, initiallyChecked = [], initialIndex = 0, steps } = {}) {
     const options = labels.map((text, index) => {
       const description = descriptions[index];
@@ -267,7 +267,7 @@ export function createMenuUi({ input = process.stdin, output = process.stdout, s
         bulk(answer);
         continue;
       }
-      if (multiple && !answer && checked.size) {
+      if (multiple && !answer && (checked.size || allowEmpty)) {
         selected(view[cursor]?.index);
         return [...checked];
       }

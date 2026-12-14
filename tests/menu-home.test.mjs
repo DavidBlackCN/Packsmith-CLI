@@ -59,7 +59,7 @@ test('宽屏并列工作流与本地状态，区分实机采集和实例锁定�
 test('过滤后保留原编号与动作，空结果可直接清除', () => {
   const filtered = frame({ options: options.slice(3), active: 1, filter: 'target' });
   assert.match(filtered, /筛选 +\/target/);
-  assert.match(filtered, /新建、导入、登记实例或设置默认实例/);
+  assert.match(filtered, /新建、导入或迁移实例，管理多实例依赖/);
   assert.match(filtered, /▌ \[5\] +管理工程/);
   assert.doesNotMatch(filtered, /WORKFLOW|从实机采集/);
   const empty = frame({ options: [], filter: 'xyz' });

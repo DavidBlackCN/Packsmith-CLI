@@ -112,7 +112,7 @@ export function removeTarget(root, id) {
   });
 }
 
-async function requireNewDirectory(root, relative) {
+export async function requireNewDirectory(root, relative) {
   await safePath(root, relative);
   let directory = root;
   for (const part of relative.split('/')) {

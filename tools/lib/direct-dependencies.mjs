@@ -25,7 +25,7 @@ function projectRules(config, project) {
   return rules;
 }
 
-async function metadata(root, target) {
+export async function readTargetMetadata(root, target) {
   const workspace = await loadWorkspace(root);
   if (!isDeepStrictEqual(target, workspace.targets.find(t => t.id === target.id))) {
     throw new Error('实例定义已变化，请重新打开依赖管理');
@@ -38,11 +38,15 @@ async function metadata(root, target) {
   return { config, lock, configBytes, lockBytes, lockHash: sha256(lockBytes), configHash: sha256(configBytes) };
 }
 
-export async function listLockedDependencies(root, target) {
-  const { config, lock, lockHash, configHash } = await metadata(root, target);
-  return { lock, lockHash, configHash, projects: (lock.projects ?? []).filter(p => managedTypes.includes(p.type))
+export function describeDependencies(config, lock) {
+  return (lock.projects ?? []).filter(p => managedTypes.includes(p.type))
     .map(p => ({ ...describeLockedProject(p), slugs: p.slug ?? {}, updateStrategy: p.update_strategy,
-      rules: projectRules(config, p) })) };
+      rules: projectRules(config, p) }));
+}
+
+export async function listLockedDependencies(root, target) {
+  const { config, lock, lockHash, configHash } = await readTargetMetadata(root, target);
+  return { lock, lockHash, configHash, projects: describeDependencies(config, lock) };
 }
 
 export async function listLockedMods(root, target) {
@@ -53,7 +57,7 @@ export async function listLockedMods(root, target) {
 export async function prepareDirectDependencies(root, target, operations, options = {}) {
   options.signal?.throwIfAborted();
   if (!operations.length) throw new Error('请先选择要变更的依赖');
-  const before = await metadata(root, target);
+  const before = await readTargetMetadata(root, target);
   if (options.expectedLockHash && before.lockHash !== options.expectedLockHash) throw new Error('选择期间锁文件已变化');
   if (options.expectedConfigHash && before.configHash !== options.expectedConfigHash) throw new Error('选择期间 Pakku 配置已变化，请重新检查依赖');
   const work = await safePath(root, '.work');
@@ -121,7 +125,7 @@ export async function prepareDirectDependencies(root, target, operations, option
 export async function applyDirectDependencies(root, target, preview) {
   if (!isDeepStrictEqual(preview.target, target)) throw new Error('此预览属于另一个实例');
   const verify = async () => {
-    if ((await metadata(root, target)).configHash !== preview.configHash) throw new Error('预览后 Pakku 配置已变化');
+    if ((await readTargetMetadata(root, target)).configHash !== preview.configHash) throw new Error('预览后 Pakku 配置已变化');
   };
   await verify();
   if (!preview.changes.length) return { alreadyApplied: true };

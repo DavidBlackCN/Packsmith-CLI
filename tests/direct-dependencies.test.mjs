@@ -10,7 +10,7 @@ import { reviewIntake } from '../tools/lib/review.mjs';
 import { createHash } from 'node:crypto';
 import { sha256 } from '../tools/lib/pakku.mjs';
 import { menuDependencies } from '../tools/menu-dependencies.mjs';
-import { checkUpdates } from '../tools/menu-updates.mjs';
+import { checkUpdates } from '../tools/lib/dependency-updates.mjs';
 
 const target = { id: 'pack', path: 'packs/pack', artifacts: ['modrinth', 'serverpack'] };
 const base = { lockfile_version: 2, target: 'modrinth', mc_versions: ['1.21.1'], loaders: { fabric: '0.16' } };

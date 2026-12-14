@@ -63,6 +63,28 @@ function menu(steps, overrides) {
   };
 }
 
+test('单实例可迁移，多实例维护期间隐藏原实例，返回后恢复会话', async t => {
+  const root = await fixture(t);
+  const current = selectTarget(await loadWorkspace(root));
+  const labels = [];
+  await manageTargets(root, current, { choose(_, items) { labels.push(...items); return null; } });
+  assert.ok(labels.includes('从旧实例创建新版'));
+  assert.ok(!labels.includes('多实例依赖'));
+  const second = { ...current, id: 'second', path: 'packs/second' };
+  await fs.mkdir(path.join(root, second.path));
+  const file = path.join(root, 'workspace.json');
+  const workspace = { targets: [current, second], defaultTarget: current.id };
+  await fs.writeFile(file, JSON.stringify(workspace));
+  const ids = [];
+  const ui = menu([['管理工程', '多实例依赖'], ['管理工程', null]], {
+    setTarget: id => ids.push(id),
+    chooseMany(_, items) { assert.deepEqual(items, ['first', 'second']); return null; },
+  });
+  assert.deepEqual(await manageTargets(root, current, ui), current);
+  assert.deepEqual(ids, [undefined, current.id]);
+  assert.deepEqual(await loadWorkspace(root), workspace);
+});
+
 test('从单实例菜单新建、取消后重试；确认后立即使用原样版本的新工程', async t => {
   const root = await fixture(t);
   const steps = [];

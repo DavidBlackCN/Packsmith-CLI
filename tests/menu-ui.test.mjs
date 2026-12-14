@@ -37,6 +37,21 @@ test('编号按显示顺序从一开始，只有单独的 0 返回', async t => 
   assert.equal(await back, null);
 });
 
+test('迁移时允许取消全部勾选，空选择与返回上页是两个不同的操作', async t => {
+  for (const tty of [true, false]) {
+    const { ui, input } = terminal(t, tty);
+    const select = () => ui.chooseMany('本地文件', ['配置'], { allowEmpty: true, initiallyChecked: [0] });
+    const none = select();
+    input.write(tty ? 'i' : 'i\n');
+    await setImmediate();
+    input.write(tty ? '\r' : '\n');
+    assert.deepEqual(await none, []);
+    const back = select();
+    input.write(tty ? '\x1b' : '0\n');
+    assert.equal(await back, null);
+  }
+});
+
 test('任务关键词优先于介绍文字，同名配置按路径恢复焦点', async t => {
   const { ui, input } = terminal(t, true);
   const task = ui.choose('工作台', ['从实机采集', '管理当前实例'], {

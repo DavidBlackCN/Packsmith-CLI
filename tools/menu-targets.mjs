@@ -42,14 +42,17 @@ function artifactFact(artifacts) {
   return ['构建产物', artifacts.map(kind => artifactNames[kind]).join('、')];
 }
 
-async function newTarget(root, workspace, ui) {
-  let id, mc, loader, loaderVersion, artifacts;
+async function newTarget(root, workspace, ui, migration) {
+  let id, mc, loaderVersion, artifacts;
+  let loader = migration && Object.keys(migration.lock.loaders)[0];
+  const origin = migration ? [['原实例', migration.source.id]] : [];
   for (let step = 0; step >= 0;) {
     const directory = 'packs/' + id;
     const history = [['实例', id], ['Minecraft', mc], ['加载器', loaderNames[loader]], ['版本', loaderVersion]];
-    const question = { section: 'NEW TARGET', context: directory, steps: history.slice(0, step) };
+    const question = { section: migration ? 'MIGRATE TARGET' : 'NEW TARGET', context: directory,
+      steps: [...origin, ...history.slice(0, step)] };
     if (step === 0) {
-      const value = await askId(ui, workspace, '实例将创建在 packs/<ID>/', [], id);
+      const value = await askId(ui, workspace, '实例将创建在 packs/<ID>/', origin, id);
       if (!value) return null;
       id = value;
     } else if (step === 1 || step === 3) {
@@ -66,6 +69,15 @@ async function newTarget(root, workspace, ui) {
       if (index === null) { step--; continue; }
       if (loader !== targetLoaders[index]) loaderVersion = undefined;
       loader = targetLoaders[index];
+    } else if (migration) {
+      const { source, lock, config, ensurePakku } = migration;
+      const { migrateFromMenu } = await import('./menu-migration.mjs');
+      const target = { id, path: directory, artifacts: source.artifacts };
+      const spec = { name: config.name, version: config.version, platform: lock.target, mc, loader, loaderVersion };
+      const created = await migrateFromMenu(root, source, target, spec, ui, ensurePakku);
+      if (created) return created;
+      step--;
+      continue;
     } else if (step === 4) {
       const selection = await chooseArtifacts(ui, 'multiplatform', directory, history, artifacts);
       if (!selection) { step--; continue; }
@@ -83,6 +95,19 @@ async function newTarget(root, workspace, ui) {
       return selectTarget(updated, id);
     }
     step++;
+  }
+}
+
+async function fromTarget(root, workspace, current, ui, ensurePakku) {
+  const { readTargetMetadata } = await import('./lib/direct-dependencies.mjs');
+  const single = workspace.targets.length === 1;
+  for (;;) {
+    const source = single ? workspace.targets[0] : await pickTarget(root, workspace, current, ui, '选择要迁移的旧实例');
+    if (!source) return null;
+    const { config, lock } = await readTargetMetadata(root, source);
+    const created = await newTarget(root, workspace, ui, { source, config, lock, ensurePakku });
+    if (created || single) return created;
+    current = source;
   }
 }
 
@@ -224,12 +249,18 @@ async function chooseDefault(root, workspace, current, ui) {
 export async function manageTargets(root, current, ui, ensurePakku) {
   const workspace = await loadWorkspace(root);
   current = workspace.targets.find(target => target.id === current?.id);
+  const labels = ['切换当前实例', '从零新建实例', '登记已有实例', '停止维护实例', '从本地 MRPACK 导入', '设置默认实例', '从旧实例创建新版'];
+  const descriptions = ['只切换本次会话的实例。', '创建独立的 Pakku 文件并写入 workspace.json。',
+    '登记 packs/ 下已有的实例。', '移除登记并保留实例目录。', '沿用原包的依赖版本、侧别和覆盖文件。',
+    '为整个工程设置或清除默认实例。当前设置为 ' + (workspace.defaultTarget ?? '未设置') + '。',
+    '按新版本和加载器匹配依赖，挑选要保留的文件。旧实例继续保留。'];
+  if (workspace.targets.length > 1) {
+    labels.push('多实例依赖');
+    descriptions.push('对照多个实例的项目，分别预览并批准依赖的增删或更新。');
+  }
   for (;;) {
-    const action = await ui.choose('管理工程', ['切换当前实例', '从零新建实例', '登记已有实例', '停止维护实例', '从本地 MRPACK 导入', '设置默认实例'], {
-      section: 'MANAGE TARGETS', context: current?.id ?? path.basename(root),
-      descriptions: ['只切换本次会话的实例。', '创建独立的 Pakku 文件并写入 workspace.json。',
-        '登记 packs/ 下已有的实例。', '移除登记并保留实例目录。', '沿用原包的依赖版本、侧别和覆盖文件。',
-        '为整个工程设置或清除默认实例。当前设置为 ' + (workspace.defaultTarget ?? '未设置') + '。'],
+    const action = await ui.choose('管理工程', labels, {
+      section: 'MANAGE TARGETS', context: current?.id ?? path.basename(root), descriptions,
     });
     if (action === null) return current;
     let result;
@@ -239,6 +270,17 @@ export async function manageTargets(root, current, ui, ensurePakku) {
     if (action === 3) result = await removeRegistration(root, workspace, current, ui);
     if (action === 4) result = await fromMrpack(root, workspace, ui, ensurePakku);
     if (action === 5) result = await chooseDefault(root, workspace, current, ui);
+    if (action === 6) result = await fromTarget(root, workspace, current, ui, ensurePakku);
+    if (action === 7) {
+      const { manageMultiDependencies } = await import('./menu-multi-dependencies.mjs');
+      ui.setTarget?.(undefined);
+      try {
+        await manageMultiDependencies(root, workspace, ui, ensurePakku);
+      } finally {
+        ui.setTarget?.(current?.id);
+      }
+      continue;
+    }
     if (result !== null) return result;
   }
 }

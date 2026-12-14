@@ -18,6 +18,7 @@ function projectIndex(lock) {
     if (!project.pakku_id || byId.has(project.pakku_id)) throw new Error('锁中 pakku_id 缺失或重复');
     byId.set(project.pakku_id, project);
     for (const [platform, id] of Object.entries(project.id ?? {})) {
+      if (id == null || id === '') continue;
       const name = key(platform, id);
       if (byPlatform.has(name)) throw new Error('锁中存在重复的平台项目：' + name);
       byPlatform.set(name, project);

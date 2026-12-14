@@ -1,6 +1,13 @@
-import { listCompatibleReleases } from './lib/dependency-catalog.mjs';
+import { listCompatibleReleases } from './dependency-catalog.mjs';
 
 const releaseId = release => String(release.versionId ?? release.fileId);
+
+export async function stableRelease(source, lock, options) {
+  const { releases } = await listCompatibleReleases(source.platform, source, lock, options);
+  const release = releases.find(r => r.channel === 'release');
+  if (release) return { release, releases };
+  return { reason: releases.length ? '没有标为稳定版的兼容文件。' : '没有兼容此实例的发布文件。' };
+}
 
 async function checkProject(project, lock, options) {
   const policies = [project.updateStrategy, ...project.rules.map(rule => rule.update_strategy)];
@@ -19,9 +26,8 @@ async function checkProject(project, lock, options) {
 
   const current = project.files.find(f => f.platform === platform);
   const source = { platform, id: String(project.projects[platform]), type: project.type, name: project.name };
-  const { releases } = await listCompatibleReleases(platform, source, lock, options);
-  const release = releases.find(r => r.channel === 'release');
-  if (!release) return { status: '暂无适配', reason: releases.length ? '没有标为稳定版的兼容文件。' : '没有兼容此实例的发布文件。' };
+  const { release, releases, reason } = await stableRelease(source, lock, options);
+  if (!release) return { status: '暂无适配', reason };
   if (releaseId(release) === current.fileId) return { status: '无更新', reason: '已使用最新兼容稳定版。' };
 
   // 版本号由作者自行命名。旧锁可能没有日期，按文件 ID 从同一平台补查。
@@ -34,27 +40,33 @@ async function checkProject(project, lock, options) {
   return { status: '可更新', platform, current, release };
 }
 
-export async function checkUpdates(projects, lock, options = {}, report) {
+// 队列限制同时查询的项目数，结果按原顺序返回。
+export async function mapWithProgress(projects, query, onProgress) {
   const rows = [];
   let next = 0, finished = 0, lastReport = 0;
   async function worker() {
     while (next < projects.length) {
-      options.signal?.throwIfAborted();
-      const i = next++, project = projects[i];
-      try {
-        rows[i] = { project, ...await checkProject(project, lock, options) };
-      } catch (error) {
-        options.signal?.throwIfAborted();
-        rows[i] = { project, status: '查询失败', reason: error.message };
-      }
+      const i = next++;
+      rows[i] = await query(projects[i], i);
       finished++;
       if (finished === projects.length || Date.now() - lastReport >= 100) {
-        report?.('正在检查更新  ' + finished + ' / ' + projects.length);
+        onProgress?.(finished, projects.length);
         lastReport = Date.now();
       }
     }
   }
-  // 限制同时请求的项目数，结果仍按锁文件顺序显示。
   await Promise.all(Array.from({ length: Math.min(projects.length, 4) }, worker));
   return rows;
+}
+
+export function checkUpdates(projects, lock, options = {}, report) {
+  return mapWithProgress(projects, async project => {
+    options.signal?.throwIfAborted();
+    try {
+      return { project, ...await checkProject(project, lock, options) };
+    } catch (error) {
+      options.signal?.throwIfAborted();
+      return { project, status: '查询失败', reason: error.message };
+    }
+  }, (done, total) => report?.('正在检查更新  ' + done + ' / ' + total));
 }

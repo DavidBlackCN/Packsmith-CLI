@@ -70,6 +70,10 @@ const sections = {
   'CHECK & BUILD': '检查与构建', 'TARGET ARTIFACTS': '构建产物', BOOTSTRAP: '准备构建工具',
   INTAKE: '从实机采集', 'NEW TARGET': '新建实例', 'TARGET ID': '实例标识', 'IMPORT MRPACK': '导入 MRPACK',
   'CREATE TARGET': '新建实例', 'REGISTER TARGET': '登记实例', 'REMOVE TARGET': '移除登记',
+  'MULTI TARGETS': '选择实例', 'MULTI DEPS': '多实例依赖', 'MULTI PROJECTS': '项目对照',
+  'MULTI PREVIEW': '分实例预览', 'MULTI CONFIRM': '写入依赖',
+  'MIGRATE TARGET': '迁移内容', 'MIGRATE DEPS': '平台依赖', 'MIGRATE FILES': '本地文件',
+  'MIGRATE REVIEW': '待核对', 'MIGRATE CONFIRM': '确认迁移',
 };
 
 function layout({ columns = 80, rows = 24, ascii = false, color = false }) {
@@ -306,7 +310,9 @@ export function renderSelection(props = {}) {
   if (!list.length) list.push(dim(shorten(empty, bodyWidth)));
   if (scroll) list.push(dim(shorten((start + 1) + '–' + (start + count) + ' / ' + options.length, bodyWidth)));
   const body = [];
-  const sideHeight = split ? Math.min(budget, Math.max(list.length, home ? 8 : 5)) : reserve;
+  // 比较页为三个实例各留两行。移动焦点时列表高度不随文件名长短变化。
+  const minimum = home || section === 'MULTI PROJECTS' ? 8 : section === 'MULTI PREVIEW' ? 12 : 5;
+  const sideHeight = split ? Math.min(budget, Math.max(list.length, minimum)) : reserve;
   if (home && split && details.length >= 3 && details.length < sideHeight) details.splice(2, 0, '');
   const limited = details.length > sideHeight && sideHeight > 1;
   const take = Math.max(0, sideHeight - (limited ? 1 : 0));

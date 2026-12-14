@@ -83,6 +83,52 @@ async function snapshot(directory) {
   return hashes;
 }
 
+async function verifyMigration(runMenu, cli, primary) {
+  const id = 'fabric-next';
+  const old = path.join(root, primary.path);
+  const before = await snapshot(old);
+  const choices = ['管理工程', '从旧实例创建新版', primary.id, 'Fabric', '本地文件', '预览新实例', null];
+  const inputs = [id, '1.21.4', '0.16.14'];
+  await runMenu(root, {
+    ask: () => inputs.shift(),
+    choose(title, labels, { home }) {
+      const key = choices.shift();
+      if (key === null) { assert.equal(home.target, id); return null; }
+      const index = labels.findIndex(label => label.startsWith(key));
+      assert.notEqual(index, -1, title + ' 缺少菜单项 ' + key);
+      return index;
+    },
+    chooseMany(_, labels, { initiallyChecked }) {
+      assert.deepEqual(initiallyChecked, []);
+      return labels.flatMap((name, i) => name.includes('fixture-') ? [i] : []);
+    },
+    async confirm(_, { facts }) {
+      assert.equal(Object.fromEntries(facts).新建目录, 'packs/' + id);
+      await assert.rejects(fs.access(path.join(root, 'packs', id)), { code: 'ENOENT' });
+      return true;
+    },
+    write() {}, status() {}, error: reason => assert.fail(reason),
+  });
+  assert.equal(choices.length, 0);
+  cli('build', '--target', id);
+  const dir = path.join(root, 'dist', id);
+  const [folder] = await fs.readdir(dir);
+  const report = await readJson(path.join(dir, folder, 'build-report.json'));
+  assert.deepEqual(report.dependencies, { minecraft: '1.21.4', 'fabric-loader': '0.16.14' });
+  assert.deepEqual(report.artifacts.map(a => a.kind), primary.artifacts);
+  for (const { kind, name } of report.artifacts) {
+    const entries = unzipSync(await fs.readFile(path.join(dir, folder, name)));
+    assert.equal(Object.keys(entries).some(p => p.includes('target-probe-')), false);
+    for (const [gamePath, folder, side] of resources) {
+      const file = kind === 'modrinth' ? folder + '/' + gamePath : gamePath;
+      if (kind === 'serverpack' && side === 'client') assert.equal(entries[file], undefined);
+      else assert.deepEqual(JSON.parse(Buffer.from(entries[file])), { target: primary.id, side });
+    }
+  }
+  assert.deepEqual(await snapshot(old), before);
+  console.log('已从旧实例创建新版，验证了新锁、文件选择、分发侧别及旧实例隔离。');
+}
+
 async function verifyArtifacts(target, loader, version) {
   const dir = path.join(root, 'dist', target.id);
   const files = (await fs.readdir(dir, { recursive: true })).filter(name => /\.(mrpack|zip)$/.test(name));
@@ -188,6 +234,7 @@ try {
   assert.deepEqual(report.dependencies, { minecraft: '1.20.1', 'fabric-loader': '0.16.14' });
   assert.deepEqual(report.artifacts.map(file => file.kind), fresh.artifacts);
   console.log('新建的空实例已登记，首次构建的 MRPACK 和服务端 ZIP 验证通过。');
+  await verifyMigration(runMenu, cli, primary);
   await verifyApprovedFeature(root, primary, other, cli, reviewFromMenu);
 } finally {
   assert.equal(path.dirname(root), temp);

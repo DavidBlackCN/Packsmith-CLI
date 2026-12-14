@@ -9,7 +9,7 @@ export const homeActions = [
   { label: '对照与应用', detail: '对照实机与实例，预览并确认要写入的改动', keywords: 'review apply diff 审查' },
   { label: '检查与构建', detail: '检查实例，导出整合包或查看最近的产物', keywords: 'check build' },
   { label: '提交改动', detail: '使用 czg 提交 Git 暂存区的改动', keywords: 'git commit' },
-  { label: '管理工程', detail: '新建、导入、登记实例或设置默认实例', keywords: 'target mrpack 切换' },
+  { label: '管理工程', detail: '新建、导入或迁移实例，管理多实例依赖', keywords: 'target mrpack migrate 切换 登记 默认 停止维护 批量' },
   { label: '管理当前实例', detail: '添加、更新或移除 Mod、资源包和光影', keywords: 'mod add update remove shader resourcepack 依赖' },
 ];
 

@@ -25,6 +25,18 @@ test('单选页固定列表位置，详情跟随焦点，纯文字列表使用�
   assert.doesNotMatch(plain, /╭─ 详情|公共文件|客户端文件/);
 });
 
+test('宽屏上一项依赖也能同时对照三个实例，预览显示各自的详情', () => {
+  const options = [{ index: 0, text: '版本不同  Lithium', detail: 'Mod  ·  Modrinth  ·  gvQqBUqZ',
+    meta: ['26.2', '  lithium-26.2.jar', '26.3', '  lithium-26.3.jar', '26.4', '  lithium-26.4.jar'] }];
+  for (const section of ['MULTI PROJECTS', 'MULTI PREVIEW']) {
+    const wide = view({ section, options });
+    assert.match(wide, /lithium-26.2.jar[\s\S]*lithium-26.4.jar/);
+    assert.doesNotMatch(wide, /PgUp/);
+    const small = view({ section, options, columns: 42, rows: 13 }).split('\n');
+    assert.ok(small.length < 13 && small.every(line => width(line) < 42));
+  }
+});
+
 test('过期提示仅在相应页面显示，窄屏可读，纯文本终端保留提示', () => {
   const notice = '实例锁文件已变化，请重新对照。可沿用本次实机采集。';
   for (const ascii of [true, false]) {
