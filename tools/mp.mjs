@@ -16,8 +16,14 @@ const help = `Packsmith ${pkg.version}   ·   packsmith <命令> [参数]
   pnpm intake "<游戏目录>" [--target <id>] [--world <存档目录名>]  离线采集实机候选
   pnpm review [--target <id>] [--offline]  对照当前采集与目标，识别 Mod 来源
   pnpm review --file "<游戏相对路径>" [--target <id>]  查看已对照的候选和正式文件文本
-  pnpm preview --feature <功能ID> [--feature <功能ID>] [--target <id>]  预览所选功能的实际差异
-  pnpm apply --prepared <预览编号> [--target <id>]  写入已批准的差异并构建
+  pnpm preview --feature <功能ID> [--feature <功能ID>] [--target <id>] [--json]  预览所选功能的实际差异
+  pnpm apply --prepared <预览编号> [--target <id>] [--json]  写入已批准的差异并构建
+  pnpm mp deps compare [--target <id> ...] [--json]  按平台项目 ID 对照实例
+  pnpm mp deps search <关键词> [--platform <平台>] [--target <id>] [--json]  搜索项目或查询适配版本
+  pnpm mp deps add|update|remove --project <项目> [--target <id> ...] [--json]  预览依赖改动
+  pnpm mp deps update --all [--target <id> ...] [--json]  预览全部可更新的依赖
+  pnpm mp deps apply --prepared <预览编号> [--target <id>] [--json]  写入单个实例的依赖预览
+  pnpm mp migration --from <id> --mc <版本> --loader <名称> --loader-version <版本> [--offline] [--json]  评估迁移
   pnpm check [--target <id>]   检查目标的 Pakku 工程与覆盖资源
   pnpm build [--target <id>]   构建并校验整合包
 `;
@@ -34,6 +40,14 @@ async function main(args) {
     const { openMenu } = await import('./menu.mjs');
     return openMenu(root);
   }
+  if (command === 'deps') {
+    const { runDependencies } = await import('./deps.mjs');
+    return runDependencies(root, args);
+  }
+  if (command === 'migration') {
+    const { migrationReport } = await import('./migration.mjs');
+    return migrationReport(root, args);
+  }
   const hasTarget = ['check', 'build', 'review', 'preview', 'apply'].includes(command);
   const isIntake = command === 'intake';
   const { values, positionals } = parseArgs({
@@ -45,6 +59,7 @@ async function main(args) {
       ...(command === 'review' ? { offline: { type: 'boolean' }, file: { type: 'string' } } : {}),
       ...(command === 'preview' ? { feature: { type: 'string', multiple: true } } : {}),
       ...(command === 'apply' ? { prepared: { type: 'string' } } : {}),
+      ...(['preview', 'apply'].includes(command) ? { json: { type: 'boolean' } } : {}),
       ...(hasTarget || isIntake ? { target: { type: 'string' } } : {})
     }
   });
@@ -86,11 +101,15 @@ async function main(args) {
   const target = selectTarget(workspace, values.target);
   if (selection) {
     const preparing = command === 'preview';
-    if (preparing && values.feature?.length) console.log(terminal().muted('正在 ' + field(target.id) + ' 的临时副本中准备预览。'));
-    if (!preparing && values.prepared) {
+    if (!values.json && preparing && values.feature?.length) console.log(terminal().muted('正在 ' + field(target.id) + ' 的临时副本中准备预览。'));
+    if (!values.json && !preparing && values.prepared) {
       console.log(terminal().muted('正在处理实例 ' + field(target.id) + ' 的已批准预览 ' + field(values.prepared)));
     }
     const result = preparing ? await selection.prepareSelection(root, target, values.feature) : await selection.applyPrepared(root, target, values.prepared);
+    if (values.json) {
+      console.log(JSON.stringify(preparing ? result : { id: values.prepared, ...result }, null, 2));
+      return;
+    }
     printSelection(target, result, preparing, console.log, preparing ? result.id : values.prepared);
     return;
   }

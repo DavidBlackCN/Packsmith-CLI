@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
 import pkg from '../package.json' with { type: 'json' };
 import { verifyApprovedFeature } from './verify-apply.mjs';
+import { verifyMixedArtifacts, verifyMixedFeature } from './verify-mixed.mjs';
 
 const repo = path.resolve(import.meta.dirname, '..');
 const temp = path.join(repo, '.work');
@@ -115,7 +116,7 @@ async function verifyMigration(runMenu, cli, primary) {
   const [folder] = await fs.readdir(dir);
   const report = await readJson(path.join(dir, folder, 'build-report.json'));
   assert.deepEqual(report.dependencies, { minecraft: '1.21.4', 'fabric-loader': '0.16.14' });
-  assert.deepEqual(report.artifacts.map(a => a.kind), primary.artifacts);
+  await verifyMixedArtifacts(path.join(dir, folder), report);
   for (const { kind, name } of report.artifacts) {
     const entries = unzipSync(await fs.readFile(path.join(dir, folder, name)));
     assert.equal(Object.keys(entries).some(p => p.includes('target-probe-')), false);
@@ -234,6 +235,7 @@ try {
   assert.deepEqual(report.dependencies, { minecraft: '1.20.1', 'fabric-loader': '0.16.14' });
   assert.deepEqual(report.artifacts.map(file => file.kind), fresh.artifacts);
   console.log('新建的空实例已登记，首次构建的 MRPACK 和服务端 ZIP 验证通过。');
+  await verifyMixedFeature(root, primary, cli, snapshot);
   await verifyMigration(runMenu, cli, primary);
   await verifyApprovedFeature(root, primary, other, cli, reviewFromMenu);
 } finally {

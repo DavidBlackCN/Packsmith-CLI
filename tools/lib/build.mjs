@@ -6,30 +6,42 @@ import { exportPakku, run, sha256, verifiedTool } from './pakku.mjs';
 import { filesUnder, safePath } from './workspace.mjs';
 
 function verifyOverrides(entries, kind, { mapping, hashes }) {
-  const checkFile = (entry, source) => {
+  const expected = new Map();
+  if (kind === 'modrinth') {
+    for (const item of mapping) expected.set(item.archivePath, item.source);
+  } else {
+    // Flat exports place the chosen side's file over the common one at the same destination.
+    const side = kind === 'serverpack' ? 'server' : 'client';
+    const prefix = kind === 'curseforge' ? 'overrides/' : '';
+    for (const layer of ['common', side]) {
+      for (const item of mapping) {
+        if (item.side === layer) expected.set(prefix + item.destination, item.source);
+      }
+    }
+  }
+  for (const [entry, source] of expected) {
     if (!Object.hasOwn(entries, entry) || sha256(entries[entry]) !== hashes[source]) {
       throw new Error(`${kind} 导出遗漏/修改覆盖资源: ${source}`);
     }
-  };
-  if (kind === 'modrinth') {
-    for (const item of mapping) checkFile(item.archivePath, item.source);
-    return;
   }
-
-  // Flat exports place the chosen side's file over the common one at the same destination.
-  const side = kind === 'serverpack' ? 'server' : 'client';
-  const prefix = kind === 'curseforge' ? 'overrides/' : '';
-  const expected = new Map();
-  for (const layer of ['common', side]) {
-    for (const item of mapping) {
-      if (item.side === layer) expected.set(item.destination, item.source);
+  // An extra copy under overrides/ can expose a client-only file on servers
+  // even when its required client-overrides/ entry exists and matches.
+  const managed = new Map(mapping.map(item => [item.destination.toLowerCase(), hashes[item.source]]));
+  const clientArchives = new Set(mapping.filter(item => item.side === 'client' && /\.(jar|zip)$/i.test(item.destination))
+    .map(item => hashes[item.source]));
+  for (const item of mapping) if (item.side !== 'client') clientArchives.delete(hashes[item.source]);
+  for (const entry of Object.keys(entries)) {
+    if (expected.has(entry) || entry.endsWith('/')) continue;
+    if (kind !== 'serverpack' && !/^(?:client-|server-)?overrides\//i.test(entry)) continue;
+    const gamePath = kind === 'serverpack' ? entry : entry.slice(entry.indexOf('/') + 1);
+    // A flat export may also contain a distinct platform dependency with the same name.
+    const original = managed.get(gamePath.toLowerCase());
+    if (original && (kind === 'modrinth' || sha256(entries[entry]) === original)) {
+      throw new Error(kind + ' 导出包含未声明侧别的覆盖资源: ' + entry);
     }
-  }
-  for (const [destination, source] of expected) checkFile(prefix + destination, source);
-  for (const { destination, source } of mapping) {
-    const entry = entries[prefix + destination];
-    if (!expected.has(destination) && entry && sha256(entry) === hashes[source]) {
-      throw new Error(`${kind} 导出包含另一侧的覆盖资源: ${source}`);
+    const server = kind === 'serverpack' || (kind === 'modrinth' && !entry.startsWith('client-overrides/'));
+    if (server && clientArchives.size && clientArchives.has(sha256(entries[entry]))) {
+      throw new Error(kind + ' 服务端含有改名后的客户端专用资源: ' + entry);
     }
   }
 }

@@ -19,6 +19,8 @@ const comparisonLabels = {
 
 function featureDetails(feature) {
   const meta = [];
+  if (Array.isArray(feature.evidence)) for (const line of feature.evidence) meta.push('依据  ' + field(line));
+  if (Array.isArray(feature.alternatives)) for (const line of feature.alternatives) meta.push('备选（未执行）  ' + field(line));
   let files = 0, dependencies = 0;
   const sides = { common: '公共', client: '客户端', server: '服务端' };
   const actions = { add: '新增', update: '更新', replace: '替换', remove: '移除' };

@@ -1,4 +1,5 @@
 import { applyDirectDependencies, listLockedDependencies, prepareDirectDependencies } from './direct-dependencies.mjs';
+import { listCompatibleReleases } from './dependency-catalog.mjs';
 import { checkUpdates, mapWithProgress, stableRelease } from './dependency-updates.mjs';
 
 const key = ({ platform, id }) => platform + ':' + id;
@@ -34,6 +35,17 @@ export async function compareDependencies(root, targets) {
   return { instances, rows: [...rows.values()] };
 }
 
+export function describeComparison({ platform, id, name, type, entries }, instances) {
+  const installed = entries.map(({ target, project }) => ({
+    target: target.id, pakkuId: project.pakkuId, side: project.side,
+    files: project.files.filter(f => f.platform === platform),
+  }));
+  const releases = new Set(installed.map(e => e.files.map(f => f.fileId).sort().join(',')));
+  const missingIn = instances.filter(i => !i.error && !installed.some(e => e.target === i.target.id)).map(i => i.target.id);
+  const status = missingIn.length ? 'partial' : releases.has('') ? 'missing-file' : releases.size === 1 ? 'same' : 'different';
+  return { platform, id, name, type, status, entries: installed, missingIn };
+}
+
 async function additions(projects, lock, options, report) {
   return mapWithProgress(projects, async project => {
     options.signal?.throwIfAborted();
@@ -47,38 +59,64 @@ async function additions(projects, lock, options, report) {
   }, (done, total) => report('正在查询兼容稳定版  ' + done + ' / ' + total));
 }
 
+function projectIssue(project, status, reason) {
+  const { name, pakkuId, projects, platform, id } = project;
+  return { name: name ?? id, pakkuId, projects: projects ?? { [platform]: id }, status, reason };
+}
+
 async function resolveOperations(instance, action, selected, issues, options, report) {
   const { lock, index } = instance;
-  const candidates = new Set();
+  const candidates = new Set(options.updateAll ? instance.projects : []);
+  const exact = [];
   for (const input of selected) {
     const existing = index.get(key(input))?.project;
-    const { name, platform } = input;
+    const { platform, releaseId } = input;
+    const name = existing?.name ?? input.name ?? input.id;
     if (action === 'add' && existing) {
-      issues.push({ name, status: '已跳过', reason: '此项目已锁定。' });
+      if (releaseId && !existing.files.some(f => f.platform === platform && f.fileId === releaseId)) {
+        throw new Error(name + ' 已锁定其他版本，请用 update 指定发布文件');
+      }
+      issues.push(projectIssue(existing, '已跳过', '此项目已锁定。'));
     } else if (action !== 'add' && !existing) {
-      issues.push({ name, status: '已跳过', reason: '此实例未锁定该平台项目。' });
+      issues.push(projectIssue(input, '已跳过', '此实例未锁定该平台项目。'));
     } else if (action !== 'remove' && lock.target !== 'multiplatform' && lock.target !== platform) {
-      issues.push({ name, status: '已跳过', reason: '项目来源与实例发行平台不符。' });
+      if (releaseId) throw new Error(name + ' 的指定发布文件与实例发行平台不符');
+      issues.push(projectIssue(existing ?? input, '已跳过', '项目来源与实例发行平台不符。'));
     } else if (action === 'update' && !existing.files.some(f => f.platform === platform)) {
-      issues.push({ name, status: '待核对', reason: '锁中没有所选平台的发布文件。' });
+      if (releaseId) throw new Error(name + ' 在锁中没有所选平台的文件，无法按发布 ID 更新');
+      issues.push(projectIssue(existing, '待核对', '锁中没有所选平台的发布文件。'));
+    } else if (releaseId) {
+      if (existing?.files.some(f => f.platform === platform && f.fileId === releaseId)) {
+        issues.push(projectIssue(existing, '无更新', '已锁定指定版本。'));
+      } else {
+        exact.push({ input, project: existing ?? input, name });
+      }
     } else {
       // A multiplatform lock can expose the same Pakku entry in two comparison rows.
       candidates.add(existing ?? input);
     }
   }
   if (action === 'remove') return [...candidates].map(project => ({ action, from: project.pakkuId }));
-  const rows = action === 'add' ? await additions([...candidates], lock, options, report)
-    : await checkUpdates([...candidates], lock, options, report);
+  const rows = await mapWithProgress(exact, async ({ input, project, name }) => {
+    const { platform, releaseId } = input;
+    const { releases } = await listCompatibleReleases(platform, { ...input, type: project.type }, lock, options);
+    const release = releases.find(r => String(r.versionId ?? r.fileId) === releaseId);
+    if (!release) throw new Error(name + ' 未找到适配此实例的指定发布文件：' + releaseId);
+    return { project, platform, release };
+  });
+  const resolve = action === 'add' ? additions : checkUpdates;
+  rows.push(...await resolve([...candidates], lock, options, report));
   const operations = [];
   for (const { project, release, platform, status, reason } of rows) {
     if (release) operations.push({ action, platform, release, ...(action === 'update' && { from: project.pakkuId }) });
-    else issues.push({ name: project.name, status, reason });
+    else issues.push(projectIssue(project, status, reason));
   }
   return operations;
 }
 
 export async function prepareMultiDependencies(root, comparison, action, projects, options = {}) {
-  if (!['add', 'update', 'remove'].includes(action) || !projects.length) throw new Error('请选择依赖及其操作');
+  if (options.updateAll && (action !== 'update' || projects.length)) throw new Error('全部更新不能与其他操作同时使用');
+  if (!['add', 'update', 'remove'].includes(action) || (!projects.length && !options.updateAll)) throw new Error('请选择依赖及其操作');
   const selected = [...new Map(projects.map(p => [key(p), p])).values()];
   const results = [];
   const dispose = () => Promise.all(results.map(result => result.preview?.dispose()));

@@ -1,6 +1,6 @@
 import { printDependencyChanges } from './lib/command-output.mjs';
 import { searchProjects } from './lib/dependency-catalog.mjs';
-import { applyMultiDependencies, compareDependencies, prepareMultiDependencies } from './lib/multi-dependencies.mjs';
+import { applyMultiDependencies, compareDependencies, describeComparison, prepareMultiDependencies } from './lib/multi-dependencies.mjs';
 import { field } from './lib/terminal.mjs';
 import { chooseProject, ruleText, runTask } from './menu-dependencies.mjs';
 
@@ -8,19 +8,16 @@ const platforms = { modrinth: 'Modrinth', curseforge: 'CurseForge' };
 const kinds = { MOD: 'Mod', RESOURCE_PACK: '资源包', SHADER: '光影' };
 
 function projectView(row, instances) {
-  const entries = new Map(row.entries.map(e => [e.target.id, e.project]));
-  const releases = new Set();
+  const { status, entries: installed } = describeComparison(row, instances);
+  const entries = new Map(installed.map(e => [e.target, e.files]));
   const meta = instances.flatMap(({ target }) => {
-    const project = entries.get(target.id);
-    if (!project) return target.id + '  ·  未安装';
-    const files = project.files.filter(f => f.platform === row.platform);
-    releases.add(files.map(f => f.fileId).sort().join(','));
+    const files = entries.get(target.id);
+    if (!files) return target.id + '  ·  未安装';
     return files.length ? files.flatMap(f => [target.id + '  ·  ' + f.fileId, '  ' + f.fileName]) :
       target.id + '  ·  缺少平台文件';
   });
-  const partial = entries.size < instances.length;
-  const same = !partial && releases.size === 1 && !releases.has('');
-  const state = partial ? entries.size + '/' + instances.length : releases.has('') ? '缺文件' : same ? '版本相同' : '版本不同';
+  const partial = status === 'partial', same = status === 'same';
+  const state = partial ? entries.size + '/' + instances.length : status === 'missing-file' ? '缺文件' : same ? '版本相同' : '版本不同';
   return { row, partial, same, label: state + '  ' + row.name,
     description: { detail: [kinds[row.type], platforms[row.platform], row.id].join('  ·  '), meta } };
 }

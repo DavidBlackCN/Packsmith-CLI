@@ -66,6 +66,8 @@ test('离线审查只预览勾选项，拒绝应用保留原文件，也不会�
     operations: [{ type: 'file', side: 'common', path: 'config/' + id, destination: 'config/' + id }],
   }));
   features[1].description = '调整\n视觉效果';
+  features[1].evidence = ['visual.json\n亮度变化'];
+  features[1].alternatives = ['沿用原设置'];
   const proposal = path.join(root, '.intake', 'current', 'proposal.json');
   const save = targetId => fs.writeFile(proposal, JSON.stringify({ schema: 1, scanId, target: targetId, features }));
   await save(target.id);
@@ -94,7 +96,8 @@ test('离线审查只预览勾选项，拒绝应用保留原文件，也不会�
       assert.match(context, /fabric.*离线审查/);
       assert.match(labels[1], /视觉设置/);
       assert.deepEqual(descriptions[1], {
-        detail: '调整\\x0a视觉效果', meta: ['文件操作 1 项 · 依赖操作 0 项', '公共文件  config/visual.json'],
+        detail: '调整\\x0a视觉效果', meta: ['文件操作 1 项 · 依赖操作 0 项',
+          '依据  visual.json\\x0a亮度变化', '备选（未执行）  沿用原设置', '公共文件  config/visual.json'],
       });
       return [1];
     },

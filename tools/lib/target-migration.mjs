@@ -14,10 +14,22 @@ const metadata = ['pakku.json', 'pakku-lock.json'];
 const inherited = ['description', 'authors', 'export_server_side_projects_to_client'];
 
 function fileKind(name) {
+  if (/\.jar$/i.test(name)) return 'jar';
+  if (/^resourcepacks\//i.test(name)) return 'resourcepack';
+  if (/^shaderpacks\//i.test(name)) return 'shaderpack';
   if (/^(?:scripts|kubejs\/(?:client|server|startup)_scripts)\//i.test(name) || /\.(?:[cm]?js|zs|kts)$/i.test(name)) return 'script';
   if (/^(?:config\/|defaultconfigs\/|options\.txt$)/i.test(name) || /\.(?:toml|cfg|properties)$/i.test(name)) return 'config';
   return 'resource';
 }
+
+const fileReview = {
+  jar: '核对 JAR 的游戏版本、加载器、前置依赖和运行侧别。',
+  resourcepack: '核对材质包格式和资源路径。仅供客户端使用的文件应放在客户端覆盖目录。',
+  shaderpack: '核对光影加载器和游戏版本。确认是否只需向客户端分发。',
+  script: '核对脚本 API、事件名和引用的物品或配方 ID。',
+  config: '核对新版配置键、默认值和生效侧别。',
+  resource: '核对文件格式、游戏路径和生效侧别。',
+};
 
 function manualReason(project, platform) {
   const policies = [project.updateStrategy, ...project.rules.map(rule => rule.update_strategy)];
@@ -49,9 +61,41 @@ export async function planMigration(root, source, target, spec, options = {}) {
   const workspace = await assertSource(root, source);
   validateWorkspace({ ...workspace, targets: [...workspace.targets, target] });
   await requireNewDirectory(root, target.path);
-  const { config, lock, mapping, source: paths, hashes } = await inspectTarget(root, source);
+  const info = await inspectTarget(root, source);
+  const { config, lock } = info;
   if (spec.name !== config.name || spec.version !== config.version) throw new Error('原整合包名称或版本已变化，请重新选择旧实例');
   if (spec.platform !== lock.target) throw new Error('迁移需沿用原实例的发布平台');
+  return { source, target, spec, ...await collectMigration(info, spec, options) };
+}
+
+// A read-only assessment needs no destination ID or temporary Pakku project.
+export async function assessMigration(root, source, { mc, loader, loaderVersion }, options = {}) {
+  options.signal?.throwIfAborted();
+  await assertSource(root, source);
+  const info = await inspectTarget(root, source);
+  const { config, lock } = info;
+  const spec = { name: config.name, version: config.version, platform: lock.target, mc, loader, loaderVersion };
+  validateTargetSpec(spec);
+  const { available, missing, manual, files, unmapped, settings } = await collectMigration(info, spec, options);
+  // Keep platform identities and file evidence, not arbitrary project settings.
+  const summary = ({ project, ...row }) => {
+    const { name, type, pakkuId, projects, files, updateStrategy } = project;
+    const side = project.rules?.find(rule => rule.side)?.side ?? project.side;
+    return { project: { name, type, pakkuId, projects, files, side, updateStrategy }, ...row };
+  };
+  return {
+    schema: 1, offline: Boolean(options.offline),
+    source: { ...source, mcVersions: lock.mc_versions, loaders: lock.loaders }, spec,
+    available: available.map(summary), missing: missing.map(summary), manual: manual.map(summary),
+    files: files.map(file => ({
+      source: source.path + '/' + file.source, gamePath: file.destination, side: file.side,
+      destination: '.pakku/' + file.archivePath, kind: file.kind, sha256: info.hashes[file.source], review: file.review,
+    })),
+    unmapped: unmapped.map(name => source.path + '/' + name), settings,
+  };
+}
+
+async function collectMigration({ config, lock, mapping, source: paths, hashes }, spec, options) {
   const projects = describeDependencies(config, lock);
   const available = [], missing = [], manual = [];
   const next = { mc_versions: [spec.mc], loaders: { [spec.loader]: spec.loaderVersion } };
@@ -60,6 +104,7 @@ export async function planMigration(root, source, target, spec, options = {}) {
     const platform = spec.platform;
     const problem = manualReason(project, platform);
     if (problem) return { project, reason: problem };
+    if (options.offline) return { project, reason: '离线评估，尚未查询兼容的发布文件。' };
     const id = String(project.projects[platform]);
     try {
       const { release, reason } = await stableRelease({ platform, id, type: project.type, name: project.name }, next, options);
@@ -67,7 +112,7 @@ export async function planMigration(root, source, target, spec, options = {}) {
       return { project, platform, release };
     } catch (error) {
       options.signal?.throwIfAborted();
-      return { project, reason: '查询失败，' + error.message };
+      return { project, queryFailed: true, reason: '查询失败，' + error.message };
     }
   }, options.onProgress);
   options.signal?.throwIfAborted();
@@ -80,7 +125,10 @@ export async function planMigration(root, source, target, spec, options = {}) {
     if (!managedTypes.includes(item.type)) manual.push({ project: describeLockedProject(item), reason: '暂不支持此项目类别。' });
   }
 
-  const files = mapping.map(file => ({ ...file, kind: fileKind(file.destination) }));
+  const files = mapping.map(file => {
+    const kind = fileKind(file.destination);
+    return { ...file, kind, review: fileReview[kind] };
+  });
   const mapped = new Set([...metadata, ...files.map(file => file.source)]);
   const unmapped = paths.filter(file => !mapped.has(file));
   const known = new Set([...inherited, 'name', 'version', 'projects', 'overrides', 'client_overrides', 'server_overrides']);
@@ -88,7 +136,7 @@ export async function planMigration(root, source, target, spec, options = {}) {
   const matched = new Set(projects.flatMap(project => project.rules.map(rule => rule.key)));
   for (const key of Object.keys(config.projects ?? {})) if (!matched.has(key)) settings.push('projects.' + key);
   const defaults = Object.fromEntries(inherited.filter(key => Object.hasOwn(config, key)).map(key => [key, config[key]]));
-  return { source, target, spec, available, missing, manual, files, unmapped, settings, defaults, hashes };
+  return { available, missing, manual, files, unmapped, settings, defaults, hashes };
 }
 
 function selected(items, choices = []) {

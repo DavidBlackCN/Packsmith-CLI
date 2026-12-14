@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { applyPrepared, prepareSelection } from '../tools/lib/apply.mjs';
+import { printSelection } from '../tools/lib/command-output.mjs';
 import { runIntake } from '../tools/lib/intake.mjs';
 import { reviewIntake } from '../tools/lib/review.mjs';
 
@@ -52,6 +53,32 @@ test('同一文件只预览所选功能的文本差异，多个功能要求不�
   const diff = await fs.readFile(path.join(directory, 'changes.diff'), 'utf8');
   assert.match(diff, /\+plate = 2/);
   assert.doesNotMatch(diff, /ui = true/);
+});
+
+test('提案保留依据和备选，只复核已选功能，说明变更后也需要新预览', async t => {
+  const { preview, apply, read, put, dest, before } = await fixture(t);
+  const file = '.intake/current/proposal.json';
+  const proposal = JSON.parse(await read(file));
+  const feature = proposal.features[0];
+  Object.assign(feature, { description: '调整压板', evidence: ['foo.toml\nplate = 2'], alternatives: ['暂用旧值'] });
+  feature.operations[0].content = before;
+  const save = () => put(file, JSON.stringify(proposal));
+  await save();
+  const result = await preview('1');
+  assert.deepEqual(result.plan.features, [feature]);
+  const lines = [];
+  printSelection(result.plan.target, result, true, line => lines.push(line), result.id);
+  assert.match(lines.join('\n'), /调整压板[\s\S]*依据  foo\.toml\\x0aplate = 2[\s\S]*备选（未执行）  暂用旧值/);
+  proposal.features[1].title = '另一项改动';
+  await save();
+  assert.equal((await apply(result.id)).alreadyApplied, true);
+  feature.alternatives = ['换用其他版本'];
+  await save();
+  await assert.rejects(apply(result.id), /提案已变化.*重新预览/);
+  feature.evidence = [null];
+  await save();
+  await assert.rejects(preview('1'), /evidence/);
+  assert.equal(await read(dest), before);
 });
 
 test('改写预览或审查后加入新侧别均不能覆盖正式文件', async t => {

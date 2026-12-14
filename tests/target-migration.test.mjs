@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { inspectTarget } from '../tools/lib/check.mjs';
 import { sha256 } from '../tools/lib/pakku.mjs';
-import { applyMigration, planMigration, prepareMigration } from '../tools/lib/target-migration.mjs';
+import { applyMigration, assessMigration, planMigration, prepareMigration } from '../tools/lib/target-migration.mjs';
 import { migrateFromMenu } from '../tools/menu-migration.mjs';
 
 const source = { id: 'old', path: 'packs/old', artifacts: ['modrinth', 'serverpack'] };
@@ -99,9 +99,57 @@ test('迁移按新版本和加载器查平台 ID，固定、多平台、查询�
   assert.deepEqual(result.settings, ['paths']);
   assert.deepEqual(result.unmapped, ['scripts/local-only.zs']);
   assert.deepEqual(result.files.map(f => [f.side, f.kind, f.destination]), [
-    ['common', 'config', 'config/map.toml'], ['client', 'resource', 'mods/local.jar'],
+    ['common', 'config', 'config/map.toml'], ['client', 'jar', 'mods/local.jar'],
     ['server', 'script', 'kubejs/server_scripts/plate.js'],
   ]);
+  await untouched();
+});
+
+test('只读迁移清单给出源路径、游戏路径、目标位置和适配提示，离线时不查询平台', async t => {
+  const original = project('Main');
+  original.files[0].url = 'https://downloads.example.invalid/?token=private';
+  const { root, put, untouched } = await setup(t, [original]);
+  await put('.pakku/client-overrides/resourcepacks/我的材质.zip', 'textures');
+  await put('.pakku/client-overrides/shaderpacks/day.zip', 'shaders');
+  const versions = { mc: '27.1-custom', loader: 'fabric', loaderVersion: '  Preview.2  ' };
+  const result = await assessMigration(root, source, versions, {
+    offline: true, fetchImpl: () => assert.fail('离线评估不应联网'),
+  });
+  assert.deepEqual(result.source, { ...source, mcVersions: ['26.4'], loaders: { fabric: 'old' } });
+  assert.deepEqual(result.spec, { ...spec, ...versions });
+  assert.equal(result.offline, true);
+  assert.deepEqual(result.missing, []);
+  assert.match(result.manual[0].reason, /离线/);
+  assert.deepEqual(result.unmapped, ['packs/old/scripts/local-only.zs']);
+  assert.equal(result.files.length, 5);
+  const jar = result.files.find(f => f.kind === 'jar');
+  assert.equal(jar.source, 'packs/old/.pakku/client-overrides/mods/local.jar');
+  assert.equal(jar.side, 'client');
+  assert.equal(jar.gamePath, 'mods/local.jar');
+  assert.equal(jar.destination, '.pakku/client-overrides/mods/local.jar');
+  assert.equal(jar.sha256, sha256('自有资源'));
+  assert.match(jar.review, /加载器/);
+  assert.match(result.files.find(f => f.kind === 'resourcepack').review, /材质包/);
+  assert.match(result.files.find(f => f.kind === 'shaderpack').review, /光影/);
+  assert.match(result.files.find(f => f.kind === 'script').review, /事件/);
+  const config = result.files.find(f => f.kind === 'config');
+  assert.equal(config.source, 'packs/old/config/map.toml');
+  assert.equal(config.destination, '.pakku/overrides/config/map.toml');
+  assert.doesNotMatch(JSON.stringify(result), /downloads\.example|token=|\.work\/|fixture Pakku/);
+  assert.deepEqual((await fs.readdir(root)).sort(), ['.cache', 'packs', 'toolchain.json', 'workspace.json']);
+  await untouched();
+});
+
+test('只读评估与迁移向导按同一规则区分兼容版、缺失和失败', async t => {
+  const { root, untouched } = await setup(t, ['Main', 'NoLoader', 'Fail'].map(id => project(id)));
+  const result = await assessMigration(root, source, spec, { fetchImpl });
+  assert.equal(result.available[0].project.projects.modrinth, 'Main');
+  assert.equal(result.available[0].project.side, 'CLIENT');
+  assert.equal(result.available[0].release.versionId, 'latest');
+  assert.equal(result.available[0].release.fileName, 'Main.jar');
+  assert.equal(result.missing[0].project.name, 'Name NoLoader');
+  assert.equal(result.manual[0].queryFailed, true);
+  assert.match(result.manual[0].reason, /503/);
   await untouched();
 });
 
@@ -173,7 +221,7 @@ test('迁移工作台分开显示无适配和查找失败，返回时保留选�
       assert.notEqual(index, -1, action);
       return index;
     },
-    chooseMany(_, labels, { section, initiallyChecked, allowEmpty }) {
+    chooseMany(_, labels, { section, initiallyChecked, allowEmpty, descriptions }) {
       assert.ok(allowEmpty);
       if (section === 'MIGRATE DEPS') {
         assert.deepEqual(initiallyChecked, [0, 1]);
@@ -181,6 +229,8 @@ test('迁移工作台分开显示无适配和查找失败，返回时保留选�
       }
       const client = labels.findIndex(label => label.includes('客户端') && label.includes('local.jar'));
       assert.notEqual(client, -1);
+      assert.match(descriptions[client].detail, /本地 JAR/);
+      assert.match(descriptions[client].meta.join(' '), /加载器.*packs\/old\/.*packs\/new\//);
       assert.deepEqual(initiallyChecked, previews ? [client] : []);
       return previews ? null : [client];
     },

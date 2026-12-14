@@ -35,12 +35,36 @@ pnpm review --target fabric-1.21.1
 
 要用同一批文件对照其他实例，只需换一个 `--target` 再运行 `pnpm review`。各实例的报告、审查和提案放在 `.intake/current/targets/<id>/`。**新的采集成功后会替换整个批次及其审查和提案**，需要留档时先备份 `.intake/current/`。实机目录和上次采集的文件索引仅保存在本机。
 
+维护者或 AI 助手可以在 `proposal.json` 里按功能填写 `description`（说明）、`evidence`（依据列表）和 `alternatives`（备选方案列表）。工作台和命令行都会显示这些说明，只有 `operations` 会生成实际改动。用 `pnpm --silent preview --feature plate --target fabric-1.21.1 --json` 读取预览编号和计划，再核对预览目录里的 `changes.diff`。如果只想保留脚本里的一条配方，修改该功能的合并文本并重新预览。所选功能发生变化后，旧编号无法写入。用 `pnpm apply --prepared <编号> --target <id>` 写入获批内容并构建。
+
 ## 维护多个版本
 
 - **管理工程 → 多实例依赖**（至少两个实例）先勾选要比较的实例。按平台项目 ID 对照 Mod、资源包和光影，可给缺少某项目的实例补装，也可以批量添加、更新或移除。Pakku 在各自的副本中解析，最后只勾选需要写入的实例。某个实例失败时，其他实例已经写入的变更会保留。
 - **管理工程 → 从旧实例创建新版**沿用原包名称、整合包版本和产物格式。输入新实例 ID、Minecraft 版本、加载器及其版本。按新组合重新查询兼容稳定版，缺少适配的依赖和需要手动处理的设置会单列。配置、脚本和本地资源默认不勾选。确认后，新实例登记到 `workspace.json`，旧实例继续保留。
 
 在**检查与构建**中导出新版供实机测试。决定停止维护旧版后，选**管理工程 → 停止维护实例**移除登记，旧目录仍可重新登记。
+
+## 在脚本和 Harness 中使用
+
+以下查询只读工程。对照按平台和项目 ID 区分同名项目。搜索时不指定实例可按名称找项目，指定实例后用精确项目 ID、slug 或项目主页链接查询适配的发布文件。迁移评估列出兼容版本、暂无适配和待核对项，以及自有 JAR、资源包、配置和脚本的来源、游戏路径、分发侧别与哈希。去掉 `--offline` 可联网查询迁移后的兼容稳定版。
+
+```sh
+pnpm --silent mp deps compare --json
+pnpm --silent mp deps search lithium --json
+pnpm --silent mp deps search gvQqBUqZ --target fabric-1.21.1 --json
+pnpm --silent mp migration --from fabric-1.21.1 --mc 1.21.4 --loader fabric --loader-version 0.16.14 --offline --json
+```
+
+依赖命令默认用 Modrinth，查询 CurseForge 时加 `--platform curseforge`。以下命令分别生成独立预览。只指定一个项目时，添加和更新可附带 `--release <Modrinth 版本 ID 或 CurseForge 文件 ID>`。未指定发布文件时优先选兼容稳定版。用 `pnpm mp deps --help` 查看参数。
+
+```sh
+pnpm mp deps add --project lithium --target fabric-1.21.1
+pnpm mp deps update --project gvQqBUqZ --target fabric-1.21.1
+pnpm mp deps update --all --target fabric-1.21.1 --target fabric-1.21.4
+pnpm mp deps remove --project gvQqBUqZ --target fabric-1.21.1
+```
+
+可重复指定 `--project` 和 `--target`。省略目标时，变更只针对默认或唯一实例。`--json` 在 `results` 中分别给出各实例的 `ready`、`skipped` 或 `failed` 状态。部分项目查询失败时命令返回非零退出码，检查每个实例的 `issues` 和已有的预览。核对 `preview.diffPath` 及直接、连带依赖，按批准的 `preview.id` 运行 `pnpm mp deps apply --prepared <编号>`。一次只写入对应实例的 `pakku-lock.json`，构建另行执行。
 
 ## 开发与验证
 

@@ -26,6 +26,15 @@ export async function verifyApprovedFeature(root, target, other, cli, reviewFrom
       date_published: '2025-01-01T00:00:00Z' }],
   }];
   await put(lockPath, json(lock));
+  const { results } = JSON.parse(cli('deps', 'remove', '--target', target.id, '--project', 'OldRecip', '--json'));
+  assert.equal(results[0].status, 'ready');
+  assert.deepEqual(await read(lockPath), lock);
+  const applied = JSON.parse(cli('deps', 'apply', '--prepared', results[0].preview.id, '--json'));
+  assert.equal(applied.target.id, target.id);
+  assert.equal(applied.alreadyApplied, false);
+  assert.equal((await read(lockPath)).projects?.length ?? 0, 0);
+  // Reuse the same fixture for the independent feature-based removal below.
+  await put(lockPath, json(lock));
   git('init', '-q');
   git('add', '--', 'packs');
   const game = 'Dev/.minecraft/versions/Playtest';

@@ -5,7 +5,7 @@ import { selectTarget } from './lib/workspace.mjs';
 import { runTask } from './menu-dependencies.mjs';
 
 const sides = { common: '公共', client: '客户端', server: '服务端' };
-const kinds = { config: '配置', script: '脚本', resource: '资源' };
+const kinds = { jar: '本地 JAR', resourcepack: '材质包', shaderpack: '光影', script: '脚本', config: '配置', resource: '其他资源' };
 const fileLabel = file => kinds[file.kind] + '  ·  ' + sides[file.side] + '  ' + file.destination;
 
 function reviewItems(plan) {
@@ -32,7 +32,10 @@ async function previewSelection(root, plan, selection, review, ui, ensurePakku, 
   const { source, target, spec, files, changes } = preview;
   const direct = changes.filter(c => c.direct).length;
   printDependencyChanges(changes, ui.write);
-  for (const file of files) ui.write(field(fileLabel(file)) + '  →  .pakku/' + field(file.archivePath));
+  for (const file of files) {
+    ui.write(field(fileLabel(file)) + '  ·  ' + field(source.path + '/' + file.source) +
+      '  →  ' + field(target.path + '/.pakku/' + file.archivePath));
+  }
   for (const item of review) ui.write(field(item.label) + '  ·  ' + field(item.detail));
   const skipped = review.length + plan.files.length - files.length + plan.available.length - selection.projects.length;
   if (!await ui.confirm('创建新版并登记到工程？', {
@@ -40,7 +43,7 @@ async function previewSelection(root, plan, selection, review, ui, ensurePakku, 
       ['原实例', source.id + '（保留）'], ['新建目录', target.path], ['整合包', spec.name + ' ' + spec.version],
       ['Minecraft', spec.mc], [spec.loader, spec.loaderVersion], ['产物', target.artifacts.join('、')],
       ['平台依赖', '直接 ' + direct + ' 项，连带 ' + (changes.length - direct) + ' 项'],
-      ['本地文件', files.length + ' 份，按原分发位置复制'],
+      ['本地文件', files.length ? files.length + ' 份，按原侧别复制，请核对新版兼容性' : '不复制'],
     ],
     warning: skipped ? '有 ' + skipped + ' 项待核对或未勾选。请按上方实际变更核对，创建后在实机测试。' : undefined,
     noLabel: '否，返回选择', yesLabel: '是，创建并登记',
@@ -74,8 +77,8 @@ export async function migrateFromMenu(root, source, target, spec, ui, ensurePakk
     });
     if (files.length) actions.push({
       key: 'files', label: '本地文件  ' + selection.files.length + ' / ' + files.length,
-      detail: '勾选要沿用的配置、脚本和资源。请自行核对新版兼容性。',
-      meta: Object.keys(kinds).map(k => kinds[k] + '  ' + files.filter(f => f.kind === k).length + ' 份'),
+      detail: '逐项核对新版兼容性，勾选要沿用的文件。',
+      meta: [...Map.groupBy(files, f => f.kind)].map(([kind, items]) => kinds[kind] + '  ' + items.length + ' 份'),
     });
     actions.push({ key: 'preview', label: '预览新实例',
       detail: '核对实际依赖和文件清单，确认后创建 ' + target.path + '。' });
@@ -98,7 +101,7 @@ export async function migrateFromMenu(root, source, target, spec, ui, ensurePakk
       const chosen = await ui.chooseMany('选择要沿用的本地文件', names, {
         section: 'MIGRATE FILES', context, allowEmpty: true, initiallyChecked: selection.files,
         descriptions: files.map(f => ({ detail: kinds[f.kind] + '  ·  ' + f.destination,
-          meta: ['来源  ' + f.source, '写入  .pakku/' + f.archivePath] })),
+          meta: [f.review, '来源  ' + source.path + '/' + f.source, '写入  ' + target.path + '/.pakku/' + f.archivePath] })),
       });
       if (chosen) selection.files = chosen;
     } else if (key === 'review') {

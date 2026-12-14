@@ -163,7 +163,12 @@ export function printSelection(target, result, preparing, write = console.log, p
   const configs = result.plan.selection === 'configs';
   const selection = configs ? '所选配置' : selectionLabel(result.plan);
   write(selectionLabel(result.plan) + '：' + features.length);
-  for (const feature of features) write('  ' + field(feature.title) + (configs ? '' : ' [' + field(feature.id) + ']'));
+  for (const feature of features) {
+    write('  ' + field(feature.title) + (configs ? '' : ' [' + field(feature.id) + ']'));
+    if (feature.description) write('    ' + field(feature.description));
+    for (const note of feature.evidence ?? []) write('    依据  ' + field(note));
+    for (const option of feature.alternatives ?? []) write('    备选（未执行）  ' + field(option));
+  }
   if (preparedId) write('预览编号：' + field(preparedId));
   const fileSides = new Map(features.flatMap(feature => feature.operations.filter(op => op.type === 'file')
     .map(op => [op.destination, configs ? feature.sides.map(side => sides[side]).join('、') : sides[op.side]])));

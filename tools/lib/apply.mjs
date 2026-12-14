@@ -37,12 +37,24 @@ export async function readProposalFeatures(root, scanId, target) {
 function selectFeatures(available, requested) {
   return [...new Set(requested)].map(id => {
     const matching = available.filter(feature => feature?.id === id);
-    if (matching.length !== 1) throw new Error('提案中找不到唯一的功能 ID：' + id);
+    if (matching.length !== 1) throw new Error('提案中找不到唯一的功能 ID：' + id + '，请核对提案并重新预览');
     const [feature] = matching;
     if (typeof feature.title !== 'string' || !feature.title.trim() || !Array.isArray(feature.operations) || !feature.operations.length) {
       throw new Error('功能缺少标题或操作：' + id);
     }
-    return { id, title: feature.title, operations: feature.operations };
+    const chosen = { id, title: feature.title, operations: feature.operations };
+    if (feature.description !== undefined) {
+      if (typeof feature.description !== 'string') throw new Error('功能说明 description 需要文本：' + id);
+      chosen.description = feature.description;
+    }
+    for (const name of ['evidence', 'alternatives']) {
+      if (feature[name] === undefined) continue;
+      if (!Array.isArray(feature[name]) || feature[name].some(line => typeof line !== 'string' || !line.trim())) {
+        throw new Error('功能提案的 ' + name + ' 需要文本列表：' + id);
+      }
+      chosen[name] = feature[name];
+    }
+    return chosen;
   });
 }
 
@@ -141,7 +153,7 @@ export async function prepareSelection(root, target, featureIds) {
   const context = await readReviewEvidence(root, target);
   const proposal = await readProposalFeatures(root, context.manifest.scanId, target);
   if (!proposal.features) throw new Error(proposal.reason);
-  return prepareFeatures(root, context, selectFeatures(proposal.features, featureIds));
+  return prepareFeatures(root, context, selectFeatures(proposal.features, featureIds), 'proposal');
 }
 
 export async function prepareConfigSelection(root, target, reviewHash, choices) {
@@ -227,6 +239,14 @@ export async function applyPrepared(root, target, id) {
   const verified = async () => {
     const context = await readReviewEvidence(root, target);
     if (sha256(context.reviewBytes) !== plan.reviewHash || context.manifest.scanId !== plan.scanId) throw new Error('采集或审查已更换，请重新准备');
+    if (plan.selection === 'proposal' || plan.selection === undefined) {
+      // Only the approved features matter. Other proposals may still be under discussion.
+      const current = await readProposalFeatures(root, plan.scanId, target);
+      if (!current.features) throw new Error(current.reason + '，请重新预览');
+      const ids = plan.features.map(feature => feature.id);
+      const selected = selectFeatures(current.features, ids);
+      if (!isDeepStrictEqual(selected, plan.features)) throw new Error('所选功能的提案已变化，请重新预览并核对新编号');
+    }
     await checkBaseline(root, context, operations);
     await verifySelectionSources(context.manifest, operations);
   };
