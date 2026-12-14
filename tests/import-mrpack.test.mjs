@@ -22,7 +22,7 @@ const target = { id: 'imported', path: 'packs/imported', artifacts: ['modrinth',
 const zip = (index, files = overrides) => zipSync({ 'modrinth.index.json': Buffer.from(JSON.stringify(index)), ...files });
 
 async function fixture(t) {
-  const temp = await fs.mkdtempDisposable(path.join(await fs.realpath(os.tmpdir()), 'Packsmith MRPACK '));
+  const temp = await fs.mkdtempDisposable(path.join(await fs.realpath(os.tmpdir()), 'Packsmith 导入 MRPACK '));
   t.after(() => temp.remove());
   const root = temp.path;
   await fs.mkdir(path.join(root, '.cache'));
@@ -41,6 +41,8 @@ async function fixture(t) {
 function native({ downloaded = bytes, output = original, exported = overrides, locked = item.hashes, changedAfterExport = false } = {}) {
   return { execute: async (_, args, { cwd }) => {
     if (args.includes('import')) {
+      assert.equal(args.at(-1), path.join('..', 'modrinth.index.json'));
+      await fs.access(path.resolve(cwd, args.at(-1)));
       const name = path.join(cwd, 'pakku-lock.json');
       const data = JSON.parse(await fs.readFile(name));
       data.projects = [{ id: { modrinth: 'mrProject' }, files: [{ type: 'modrinth', id: 'releaseId',

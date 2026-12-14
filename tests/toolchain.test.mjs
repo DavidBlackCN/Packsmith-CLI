@@ -54,7 +54,7 @@ test('工作目录和缓存目录中的链接不能将路径指向工作区以�
   await assert.rejects(safePath(root, '../outside'), /相对路径/);
 });
 
-test('下载校验通过才缓存，Pakku 在目标目录用相对 working-path 导出', async t => {
+test('下载校验通过才缓存，中文工程目录下用相对 JAR 路径与 working-path 导出', async t => {
   const root = await temporaryRoot(t);
   const bytes = Buffer.from('fixture Pakku JAR');
   const spec = { version: '1.5.0', url: 'https://example.invalid/pakku.jar', sha256: sha256(bytes) };
@@ -64,14 +64,16 @@ test('下载校验通过才缓存，Pakku 在目标目录用相对 working-path 
   await assert.rejects(verifiedTool(root), /pnpm bootstrap/);
   const cached = await bootstrap(root, async () => new Response(bytes));
   await bootstrap(root, async () => assert.fail('缓存命中时不应重新下载'));
-  const targetPath = path.join(root, '目标');
+  const targetPath = path.join(root, 'packs', '目标');
   const result = await exportPakku(root, targetPath, {
     java: 'fixture-java',
     execute: async (java, args, options) => {
       assert.equal(java, 'fixture-java');
       assert.equal(options.cwd, targetPath);
       assert.equal(options.capture, true);
-      assert.deepEqual(args, ['-Dfile.encoding=UTF-8', '-jar', cached.jar, '--working-path', '.', 'export']);
+      assert.equal(path.resolve(options.cwd, args[2]), cached.jar);
+      assert.deepEqual(args, ['-Dfile.encoding=UTF-8', '-jar', path.join('..', '..', '.cache', 'pakku-1.5.0.jar'),
+        '--working-path', '.', 'export']);
       return { code: 0, stdout: "[modrinth profile] exported to 'test.mrpack'", stderr: '' };
     },
   });

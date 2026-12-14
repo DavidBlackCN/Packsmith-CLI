@@ -80,10 +80,11 @@ export async function bootstrap(root, download = fetch) {
 
 export async function pakku(root, targetPath, args, options = {}) {
   const spec = await verifiedTool(root);
-  // Pakku 1.5.0 的 export 按 cwd 解析相对规则；传绝对 working-path 会破坏导出。
+  // Windows 上 Java 启动器可能把命令行中的中文路径转成问号。
+  // 由 Node 设置 cwd，Pakku 1.5.0 的导出规则也以该目录为基准。
   const java = options.java ?? process.env.PACKSMITH_JAVA ?? 'java';
   return (options.execute ?? run)(java, [
-    '-Dfile.encoding=UTF-8', '-jar', spec.jar, '--working-path', '.', ...args,
+    '-Dfile.encoding=UTF-8', '-jar', path.relative(targetPath, spec.jar), '--working-path', '.', ...args,
   ], { ...options, cwd: targetPath });
 }
 

@@ -142,7 +142,7 @@ export async function importMrpack(root, target, pack, confirm, options = {}) {
     if (pack.index.files.length) {
       const index = path.join(temp, indexName);
       await writeJson(index, pack.index);
-      requireSuccess(await pakku(root, dir, ['--yes', 'import', index], { ...options, capture: true }));
+      requireSuccess(await pakku(root, dir, ['--yes', 'import', path.relative(dir, index)], { ...options, capture: true }));
     }
     const lockFile = path.join(dir, 'pakku-lock.json');
     const lock = await readJson(lockFile);
