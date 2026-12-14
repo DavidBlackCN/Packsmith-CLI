@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { reviewDirectory } from './review-records.mjs';
 import { field, terminal } from './terminal.mjs';
 
 const sides = { common: '公共', client: '客户端', server: '服务端' };
@@ -49,6 +50,16 @@ export function printIntake(manifest, kinds, write = console.log) {
   write('实机：' + field(manifest.source));
   if (manifest.world !== undefined) write('存档：' + field(manifest.world));
   write('已记录候选路径：' + items.length);
+  const previous = manifest.previousComparison;
+  if (previous?.status === 'compared') {
+    write('与上次实机采集相比：新增 ' + previous.added.length + ' · 变化 ' + previous.changed.length +
+      ' · 未再检出 ' + previous.removed.length + ' · 相同 ' + previous.unchanged);
+  } else if (previous) {
+    const reasons = { first: '首次采集', 'source-changed': '实机目录已更换', 'world-changed': '存档范围已变化' };
+    write(reasons[previous.status] + '，没有可比较的上次采集。');
+  }
+  if (manifest.comparisonError) write(style.warn(field(manifest.comparisonError)));
+  else if (manifest.target && manifest.summary) printComparison(manifest.target, manifest.summary, write);
   const counts = countBy(items, item => item.kind);
   for (const [kind, label] of kinds) write('  ' + label + '  ' + (counts.get(kind) ?? 0));
   write('完成哈希计算：' + stats.filesHashed + ' 份文件');
@@ -60,14 +71,24 @@ export function printIntake(manifest, kinds, write = console.log) {
   write(style.ok('采集完成。'));
 }
 
+function printComparison(target, summary, write) {
+  const counts = summary.statuses;
+  write('与实例 ' + field(target.id) + ' 相比：新增候选 ' + counts.unmapped + ' · 内容变化 ' +
+    (counts.different + counts.mixed) + ' · 同项目其他版本 ' + counts['possible-replacement'] +
+    ' · 已锁定或相同 ' + (counts.locked + counts.same));
+  if (summary.missingLocked) write('实例已锁定但实机未检出：' + summary.missingLocked + ' 个项目');
+}
+
 export function printReview(target, review, write = console.log, { compact = false } = {}) {
   const style = compact ? terminal() : heading('REVIEW', write, target);
   const mods = review.items.filter(item => item.kind === 'mod');
   const locked = mods.filter(item => item.comparison.status === 'locked');
   const platformRows = mods.filter(item => item.platforms || item.comparison.status !== 'locked');
   const mode = review.offline ? '离线' : '联网';
-  if (compact) write(style.ok(mode + '审查  ·  ' + field(target.id) + '  ·  .intake/current/review.json'));
+  const dir = review.summary ? reviewDirectory(target) : '.intake/current';
+  if (compact) write(style.ok(mode + '审查  ·  ' + field(target.id) + '  ·  ' + dir + (review.summary ? '/report.md' : '/review.json')));
   else write('模式：' + mode);
+  if (review.summary) printComparison(target, review.summary, write);
   if (mods.length || !compact) write('JAR 路径：' + mods.length + ' 条  ·  实例已锁定：' + locked.length + ' 条');
   if (!compact) write('已锁定并跳过平台查询：' + (mods.length - platformRows.length) + ' 条');
   for (const [platform, name] of Object.entries(platforms)) {
@@ -90,7 +111,8 @@ export function printReview(target, review, write = console.log, { compact = fal
   else if (!compact) write(conflicts);
   if (review.issues?.length) write(style.warn('另有 ' + review.issues.length + ' 条审查问题，详情见报告。'));
   if (compact) return;
-  write('报告：.intake/current/review.json');
+  if (review.summary) write('报告：' + dir + '/report.md');
+  write('审查记录：' + dir + '/review.json');
   write(style.ok('审查完成。'));
 }
 
@@ -115,6 +137,11 @@ export function printDependencyChanges(deps, write = console.log) {
   }
 }
 
+function selectionLabel(plan) {
+  if (plan.selection === 'configs') return '所选配置位置';
+  return plan.selection === 'dependencies' ? '所选依赖' : '所选功能';
+}
+
 export function approvalFacts(target, preview) {
   const { changes, dependencies, features } = preview.plan;
   const files = countBy(changes, fileAction);
@@ -124,7 +151,7 @@ export function approvalFacts(target, preview) {
     ['实例', field(target.id)],
     ['写入目录', field(target.path)],
     ['预览编号', field(preview.id)],
-    [preview.plan.selection === 'configs' ? '所选配置位置' : '所选功能', features.length + ' 项'],
+    [selectionLabel(preview.plan), features.length + ' 项'],
     ['文件变更', ['新增', '修改', '移除'].map(action => action + ' ' + (files.get(action) ?? 0)).join(' · ')],
     ['依赖变更', '直接 ' + direct + ' · 连带 ' + (deps.length - direct)],
   ];
@@ -134,8 +161,8 @@ export function printSelection(target, result, preparing, write = console.log, p
   const style = heading(preparing ? 'PREVIEW' : 'APPLY', write, target);
   const { features, changes, dependencies } = result.plan;
   const configs = result.plan.selection === 'configs';
-  const selection = configs ? '所选配置' : '所选功能';
-  write((configs ? '所选配置位置：' : '所选功能：') + features.length);
+  const selection = configs ? '所选配置' : selectionLabel(result.plan);
+  write(selectionLabel(result.plan) + '：' + features.length);
   for (const feature of features) write('  ' + field(feature.title) + (configs ? '' : ' [' + field(feature.id) + ']'));
   if (preparedId) write('预览编号：' + field(preparedId));
   const fileSides = new Map(features.flatMap(feature => feature.operations.filter(op => op.type === 'file')

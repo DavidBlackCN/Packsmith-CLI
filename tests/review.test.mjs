@@ -105,7 +105,7 @@ test('离线 CLI 逐实例对照：同声明异内容单列、精确命中 Pakku
   await cli('intake', game);
   const manifest = await readJson(current('manifest.json'));
   await cli('review', '--offline');
-  const first = await readJson(current('review.json'));
+  const first = await readJson(current('targets/primary/review.json'));
   assert.equal(first.scanId, manifest.scanId);
   assert.equal(first.target.id, primary.id);
   assert.equal(first.offline, true);
@@ -125,7 +125,13 @@ test('离线 CLI 逐实例对照：同声明异内容单列、精确命中 Pakku
   assert.notEqual(upstream.sha256, items.get(sourceJar).sha256);
 
   await cli('review', '--target', alternate.id, '--offline');
-  const second = await readJson(current('review.json'));
+  const second = await readJson(current('targets/alternate/review.json'));
+  assert.deepEqual(await readJson(current('targets/primary/review.json')), first);
+  for (const target of [primary, alternate]) {
+    const report = await fs.readFile(current('targets/' + target.id + '/report.md'), 'utf8');
+    assert.ok(report.includes(target.id));
+    assert.match(report, /与当前实例相比/);
+  }
   assert.equal(second.scanId, manifest.scanId);
   assert.equal(second.target.id, alternate.id);
   assert.deepEqual(second.conflicts, []);
@@ -138,6 +144,45 @@ test('离线 CLI 逐实例对照：同声明异内容单列、精确命中 Pakku
   assert.deepEqual(await tree(path.join(project, 'packs')), beforePacks);
   assert.deepEqual(await fs.readFile(path.join(project, 'workspace.json')), workspace);
   assert.deepEqual(await readJson(current('manifest.json')), manifest);
+});
+
+test('同批实机按实例分别审查、预览和复核，重新审查不会覆盖其他实例或手写的提案', async t => {
+  const { project, game, primary, alternate, cli, current } = await fixture(t);
+  await cli('intake', game, '--target', alternate.id);
+  const manifest = await readJson(current('manifest.json'));
+  assert.equal(manifest.target.id, alternate.id);
+  assert.equal(manifest.summary.statuses.locked, 2);
+  const id = 'tuning';
+  for (const target of [primary, alternate]) {
+    const dir = 'targets/' + target.id + '/';
+    const { stdout } = await cli('review', '--target', target.id, '--offline');
+    for (const file of ['report.md', 'review.json', 'proposal.json']) assert.ok(stdout.includes(dir + file), stdout);
+    const features = [{ id, title: '调整 ' + target.id,
+      operations: [{ type: 'file', path: config, destination: config, side: 'common',
+        content: target === primary ? 'bonus = 2\n' : 'bonus = 8\n' }] }];
+    await put(current(dir), 'proposal.json', json({ schema: 1, scanId: manifest.scanId, target: target.id, features }));
+  }
+  // A stale shared proposal must not shadow either instance's own proposal.
+  await fs.writeFile(current('proposal.json'), '{');
+  const firstReview = await fs.readFile(current('targets/primary/review.json'));
+  await cli('review', '--target', alternate.id, '--offline');
+  assert.deepEqual(await fs.readFile(current('targets/primary/review.json')), firstReview);
+  for (const target of [primary, alternate]) {
+    const { stdout } = await cli('preview', '--target', target.id, '--feature', id);
+    assert.ok(stdout.includes('调整 ' + target.id));
+    const prepared = /预览编号：([a-f0-9]{64})/.exec(stdout)[1];
+    const record = path.join(project, '.work/prepared', prepared);
+    const plan = await readJson(path.join(record, 'plan.json'));
+    const bytes = await fs.readFile(current('targets/' + target.id + '/review.json'));
+    assert.equal(plan.reviewHash, sha('sha256', bytes));
+    assert.equal(plan.target.id, target.id);
+    assert.equal(await fs.readFile(path.join(record, 'after', config), 'utf8'),
+      target === primary ? 'bonus = 2\n' : 'bonus = 8\n');
+    const result = JSON.parse((await cli('review', '--file', config, '--target', target.id)).stdout);
+    assert.equal(result.mappings[0].text, target === primary ? 'bonus = 1\n' : 'bonus = 7\n');
+  }
+  await assert.rejects(cli('intake', game, '--target', 'missing'), error => /--target/.test(error.stderr));
+  assert.equal((await readJson(current('manifest.json'))).scanId, manifest.scanId);
 });
 
 test('review --file 按需显示已核验的文本与侧别，并拒绝把另一个实例当作当前依据', async t => {
@@ -153,7 +198,7 @@ test('review --file 按需显示已核验的文本与侧别，并拒绝把另一
   const fromSnapshot = await read(script);
   assert.equal(fromSnapshot.instance.origin, 'snapshot');
   assert.equal(fromSnapshot.instance.text, 'throw Error("static text only");\n');
-  await assert.rejects(read(config, alternate), error => /其他实例/.test(error.stderr));
+  await assert.rejects(read(config, alternate), error => /缺少当前实例的审查/.test(error.stderr));
   await put(game, config, 'bonus = 8\n');
   await assert.rejects(read(config), error => /SHA-256 已变化.*intake/.test(error.stderr));
   await put(game, config, 'bonus = 7\n');
@@ -186,7 +231,7 @@ test('模拟 Modrinth 精确命中后将发布文件及目标兼容性写入 rev
   assert.deepEqual(requests, [{
     url: 'https://api.modrinth.com/v2/version_files', method: 'POST', body: { hashes: [hashes.sha512], algorithm: 'sha512' },
   }]);
-  const review = await readJson(current('review.json'));
+  const review = await readJson(current('targets/primary/review.json'));
   assert.equal(review.scanId, (await readJson(current('manifest.json'))).scanId);
   const releases = review.items.filter(item => item.kind === 'mod').map(item => item.platforms.modrinth);
   assert.equal(releases.length, 2);
@@ -222,5 +267,5 @@ test('联网审查等候 API 期间重新采集，旧 scanId 的结果不会写�
   }
   await assert.rejects(reviewing, /重新审查/);
   assert.notEqual((await readJson(current('manifest.json'))).scanId, before.scanId);
-  await assert.rejects(fs.access(current('review.json')), { code: 'ENOENT' });
+  await assert.rejects(fs.access(current('targets/primary/review.json')), { code: 'ENOENT' });
 });

@@ -3,6 +3,7 @@ import pkg from '../package.json' with { type: 'json' };
 import { parseArgs } from 'node:util';
 import { printBootstrap, printBuild, printCheck, printIntake, printReview, printSelection, printTargets } from './lib/command-output.mjs';
 import { bootstrap } from './lib/pakku.mjs';
+import { reviewDirectory } from './lib/review-records.mjs';
 import { field, multiline, terminal } from './lib/terminal.mjs';
 import { loadWorkspace, selectTarget } from './lib/workspace.mjs';
 
@@ -12,7 +13,7 @@ const help = `Packsmith ${pkg.version}   ·   packsmith <命令> [参数]
   pnpm menu                    打开本地维护菜单
   pnpm bootstrap               安装并校验固定版本的 Pakku
   pnpm targets                 列出已注册的实例
-  pnpm intake "<游戏目录>" [--world <存档目录名>]  离线采集实机候选
+  pnpm intake "<游戏目录>" [--target <id>] [--world <存档目录名>]  离线采集实机候选
   pnpm review [--target <id>] [--offline]  对照当前采集与目标，识别 Mod 来源
   pnpm review --file "<游戏相对路径>" [--target <id>]  查看已对照的候选和正式文件文本
   pnpm preview --feature <功能ID> [--feature <功能ID>] [--target <id>]  预览所选功能的实际差异
@@ -44,7 +45,7 @@ async function main(args) {
       ...(command === 'review' ? { offline: { type: 'boolean' }, file: { type: 'string' } } : {}),
       ...(command === 'preview' ? { feature: { type: 'string', multiple: true } } : {}),
       ...(command === 'apply' ? { prepared: { type: 'string' } } : {}),
-      ...(hasTarget ? { target: { type: 'string' } } : {})
+      ...(hasTarget || isIntake ? { target: { type: 'string' } } : {})
     }
   });
   if (values.help || ['help', '--help', '-h'].includes(command)) {
@@ -57,10 +58,19 @@ async function main(args) {
     return;
   }
   if (isIntake) {
-    if (positionals.length !== 1 || !positionals[0]) throw new Error('用法：pnpm intake "<游戏目录>" [--world <存档目录名>]');
+    if (positionals.length !== 1 || !positionals[0]) throw new Error('用法：pnpm intake "<游戏目录>" [--target <id>] [--world <存档目录名>]');
     const { intakeKinds, runIntake } = await import('./lib/intake.mjs');
-    console.log(terminal().warn('采集成功后会替换 .intake/current/ 中的上次结果。'));
-    printIntake(await runIntake(root, positionals[0], { world: values.world }), intakeKinds);
+    let workspace;
+    try {
+      workspace = await loadWorkspace(root);
+    } catch (error) {
+      if (values.target !== undefined) throw error;
+      if (error.code !== 'ENOENT') console.log(terminal().warn('将仅采集实机。' + field(error.message)));
+    }
+    const target = workspace && (values.target !== undefined || workspace.defaultTarget || workspace.targets.length === 1)
+      ? selectTarget(workspace, values.target) : undefined;
+    console.log(terminal().warn('采集成功后会替换 .intake/current/ 中的上次清单及各实例的审查和提案。'));
+    printIntake(await runIntake(root, positionals[0], { world: values.world, target }), intakeKinds);
     return;
   }
   if (!hasTarget && command !== 'targets') {
@@ -94,7 +104,7 @@ async function main(args) {
     console.log(terminal().muted('正在对照当前采集与实例 ' + field(target.id) + '。'));
     const review = await reviewIntake(root, target, { offline: values.offline });
     printReview(target, review);
-    console.log('下一步：告诉 AI 助手（如 Codex、DSH）想保留哪个功能，或编写 .intake/current/proposal.json。');
+    console.log('按功能选择时，可请 AI 助手起草或自己编写 ' + reviewDirectory(target) + '/proposal.json。');
     return;
   }
   if (command === 'check') {

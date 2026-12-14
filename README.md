@@ -4,7 +4,7 @@
 
 ## 在模板中使用
 
-当前预览版随模板提供本地 npm 包。准备 Node.js 24、pnpm 10.28.2 和 Git 后，在模板中运行以下命令。
+当前预览版随 [Packsmith 模板](https://github.com/DavidBlackCN/Packsmith)提供本地 npm 包。准备 Node.js 24、pnpm 10.28.2 和 Git 后，在模板中运行以下命令。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -19,6 +19,21 @@ pnpm menu
 依赖解析与构建需要 Java 21。用 `pnpm bootstrap` 下载并校验工程指定的 Pakku。提交助手使用工程自身安装的 `czg`，只处理已经暂存的改动。
 
 脚本和 CI 可直接调用 `pnpm exec packsmith <命令>`，或使用模板中的同名脚本。用 `pnpm mp help` 查看参数。多实例工程可用 `--target <ID>` 指定审查或构建对象。应用前请核对预览编号、目标路径和依赖变更。
+
+## 从实机挑选改动
+
+在工作台按 `Tab` 切换实例，选**从实机采集**，输入直接包含 `mods/` 或 `config/` 的游戏目录。下次可以沿用这个实例上次的目录和存档，也可以更换目录或清除记录。确认页用 ↑ ↓ 移动，默认选「否」。
+
+同样的操作也可以从命令行开始。
+
+```sh
+pnpm intake "D:\Minecraft\.minecraft\versions\我的整合包" --target fabric-1.21.1
+pnpm review --target fabric-1.21.1
+```
+
+采集时先做离线对照。`.intake/current/report.md` 分开列出实机自上次采集以来的变化、实机与所选实例的差异。联网对照后，在**对照与应用 → 从实机采纳依赖**中勾选来源已核实且兼容的 Mod，核对 Pakku 实际解析的变更，再决定是否写入并构建。
+
+要用同一批文件对照其他实例，只需换一个 `--target` 再运行 `pnpm review`。各实例的报告、审查和提案放在 `.intake/current/targets/<id>/`。**新的采集成功后会替换整个批次及其审查和提案**，需要留档时先备份 `.intake/current/`。实机目录和上次采集的文件索引仅保存在本机。
 
 ## 开发与验证
 

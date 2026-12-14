@@ -19,9 +19,10 @@ export const maxTextSize = 256 * 1024;
 const chunkSize = 128 * 1024;
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 
-async function discover(source, world, issues) {
+async function discover(source, world, issues, signal) {
   const candidates = [];
   async function visit(name, kind, policyPath, optional = false, explicit = false) {
+    signal?.throwIfAborted();
     let entries;
     try {
       const directory = await safePath(source, name);
@@ -191,12 +192,13 @@ export async function enrichJarFingerprints(source, item, { needCurseForge = fal
   });
 }
 
-export async function scanInstance(source, stage, { world } = {}) {
+export async function scanInstance(source, stage, { world, signal } = {}) {
   const issues = [], items = [];
   const stats = { filesHashed: 0, bytesRead: 0, duplicates: 0, snapshots: 0 };
   const first = new Map(), snapshots = new Map(), jars = new Map();
   const buffer = Buffer.allocUnsafe(chunkSize);
-  for (const candidate of await discover(source, world, issues)) {
+  for (const candidate of await discover(source, world, issues, signal)) {
+    signal?.throwIfAborted();
     let result;
     try {
       result = await readCandidate(source, candidate, buffer, stats, jars);

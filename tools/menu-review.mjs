@@ -2,11 +2,12 @@ import fs from 'node:fs/promises';
 import { applyPrepared, prepareSelection, readProposalFeatures } from './lib/apply.mjs';
 import { approvalFacts, printReview, printSelection } from './lib/command-output.mjs';
 import { readCurrentReview, readManifest, reviewIntake } from './lib/review.mjs';
+import { reviewDirectory } from './lib/review-records.mjs';
+import { dependencyPreviewFromMenu, reviewDependencyOptions } from './menu-review-dependencies.mjs';
 import { field, multiline } from './lib/terminal.mjs';
 import { safePath } from './lib/workspace.mjs';
 import { configPreviewFromMenu, fileSummary } from './menu-configs.mjs';
 
-const current = '.intake/current/';
 const comparisonLabels = {
   unmapped: '新增候选（实例未映射）',
   same: '与实例相同',
@@ -59,12 +60,12 @@ export async function reviewFromMenu(root, target, ui, ensurePakku) {
   const context = '实例 ' + field(target.id);
   for (;;) {
     const manifest = await readManifest(root);
-    let { review, reason } = await readCurrentReview(root, manifest, target);
+    let { review, reason, file } = await readCurrentReview(root, manifest, target);
     const choices = ['联网审查（查询 Mod 来源）', '离线审查（只用本地证据）'];
     const descriptions = ['查询候选 JAR 的平台发布记录。', '对照已采集的文件、实例和锁文件。'];
     if (review) {
       choices.unshift('使用已有审查' + (review.offline ? '（离线）' : '（联网）'));
-      descriptions.unshift('读取已保存的 .intake/current/review.json。');
+      descriptions.unshift('读取已保存的 ' + file + '。');
     }
     const choice = await ui.choose('如何审查本次采集？', choices,
       { section: 'REVIEW MODE', context: context + ' · 采集批次 ' + field(manifest.scanId),
@@ -90,17 +91,28 @@ export async function reviewFromMenu(root, target, ui, ensurePakku) {
 }
 
 async function selectChanges(root, target, review, ui, ensurePakku, status, context) {
-  const hasConfigs = review.items.some(item => item.kind === 'config');
-  const configs = new Map(), features = new Set();
+  const configs = new Map(), features = new Set(), dependencies = new Set();
+  const rows = reviewDependencyOptions(review, target);
+  const actions = [{
+    label: '按功能提案选择', detail: '选择提案中的功能与依赖。',
+    preview: () => featurePreview(root, target, ui, review, ensurePakku, status, context, features),
+  }];
+  if (review.items.some(item => item.kind === 'config')) actions.push({
+    label: '按文件查看与采纳配置', detail: '对照单个配置的完整差异，按分发位置选择要采纳的文件。',
+    preview: () => configPreviewFromMenu(root, target, review, ui, configs),
+  });
+  if (rows.length) actions.push({
+    label: '从实机采纳依赖', detail: '有 ' + rows.length + ' 个 Mod 已核实来源且兼容，可直接勾选新增或更新。',
+    preview: () => dependencyPreviewFromMenu(root, target, review, ui, ensurePakku, dependencies, rows),
+  });
   do {
-    const action = !hasConfigs ? 0 : await ui.choose('如何选择本次改动？', ['按功能提案选择', '按文件查看与采纳配置'], {
+    const action = actions.length === 1 ? 0 : await ui.choose('如何选择本次改动？', actions.map(a => a.label), {
       section: 'REVIEW ACTION', context,
-      descriptions: ['选择提案中的功能与依赖。', '对照单个配置的完整差异，按分发位置选择要采纳的文件。'],
+      descriptions: actions.map(a => a.detail),
     });
     if (action === null) return false;
     for (;;) {
-      const preview = action === 1 ? await configPreviewFromMenu(root, target, review, ui, configs) :
-        await featurePreview(root, target, ui, review, ensurePakku, status, context, features);
+      const preview = await actions[action].preview();
       if (!preview) break;
       if (preview.plan.scanId !== review.scanId) throw new Error('选择期间当前采集已更换，请重新审查。');
       printSelection(target, preview, true, ui.write);
@@ -117,7 +129,7 @@ async function selectChanges(root, target, review, ui, ensurePakku, status, cont
       printSelection(target, applied, false, ui.write, preview.id);
       return true;
     }
-  } while (hasConfigs);
+  } while (actions.length > 1);
   return false;
 }
 
@@ -125,7 +137,7 @@ async function featurePreview(root, target, ui, review, ensurePakku, status, con
   const { features, reason: proposalReason } = await readProposalFeatures(root, review.scanId, target);
   if (!features) {
     status('warn', field(proposalReason));
-    ui.write('可用 AI 助手（如 Codex、DSH）起草提案，也可手写 ' + current + 'proposal.json。');
+    ui.write('可请 AI 助手起草提案，也可手写 ' + reviewDirectory(target) + '/proposal.json。');
     return;
   }
   const indices = await ui.chooseMany('选择要预览的功能', features.map(feature => field(feature.title) + ' [' + field(feature.id) + ']'), {

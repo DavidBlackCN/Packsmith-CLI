@@ -101,14 +101,9 @@ export async function prepareDirectDependencies(root, target, operations, option
     for (const { name, direct, before: old, after: next } of changes) {
       const prior = old && before.lock.projects.find(p => p.pakku_id === old.pakkuId);
       const current = next && lock.projects.find(p => p.pakku_id === next.pakkuId);
-      if (prior && current) {
-        if (old.files.some(f => !next.files.some(n => n.platform === f.platform))) {
-          throw new Error('更新会丢失原有平台的发布文件，请核对两端版本：' + name);
-        }
-        if (pinned(prior)) {
-          if (!direct && !isDeepStrictEqual(old.files, next.files)) throw new Error('连带变更会替换已固定的依赖：' + name);
-          if (!pinned(current)) throw new Error('更新会解除固定版本，请先核对 Pakku 更新策略：' + name);
-        }
+      if (prior && current && pinned(prior)) {
+        if (!direct && !isDeepStrictEqual(old.files, next.files)) throw new Error('连带变更会替换已固定的依赖：' + name);
+        if (!pinned(current)) throw new Error('更新会解除固定版本，请先核对 Pakku 更新策略：' + name);
       }
       if (direct) {
         for (const rule of projectRules(config, current ?? prior)) keptRules.push({ name, removed: !next, rule });

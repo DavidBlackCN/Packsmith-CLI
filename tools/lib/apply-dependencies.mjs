@@ -233,6 +233,9 @@ function summarize(before, after, requests, lock) {
       continue;
     }
     if (isDeepStrictEqual(old, project)) continue;
+    if (old.files?.some(file => !project.files?.some(next => next.type === file.type))) {
+      throw new Error('更新会丢失原有平台的发布文件，请核对两端版本：' + projectLabel(old));
+    }
     if (!closure.has(project)) {
       const { pakku_links: prev = [], ...oldCore } = old;
       const { pakku_links: next = [], ...nextCore } = project;

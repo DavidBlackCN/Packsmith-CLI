@@ -2,60 +2,25 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { inspectTarget } from './check.mjs';
+import { compareScans, missingLockedProjects, renderIntakeReport, summarizeIntake } from './intake-report.mjs';
 import { scanInstance } from './intake-scan.mjs';
+import { stageSources } from './intake-sources.mjs';
+import { createTargetComparison } from './review-target.mjs';
 import { safePath } from './workspace.mjs';
 
-export const intakeKinds = new Map([
-  ['mod', 'Mod JAR'], ['config', '配置'], ['kubejs', 'KubeJS'], ['script', 'CraftTweaker'],
-  ['datapack', '数据包'], ['resourcepack', '资源包'], ['shaderpack', '光影'],
-]);
+export { intakeKinds } from './intake-report.mjs';
 
-// Names and metadata come from the instance. Keep each value inside one literal Markdown span.
-function literal(value) {
-  const raw = String(value);
-  const preview = raw.length > 240 ? raw.slice(0, 239) + '…' : raw;
-  const text = preview.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ');
-  const runs = text.match(/`+/g) ?? [];
-  const fence = '`'.repeat(1 + runs.reduce((longest, run) => Math.max(longest, run.length), 0));
-  return fence + ' ' + text + ' ' + fence;
-}
-
-function renderReport({ source, world, scannedAt, items, issues, stats }) {
-  const lines = [
-    '# 实机采集报告', '',
-    `游戏目录 ${literal(source)}。扫描时间 ${literal(scannedAt)}。`,
-    ...(world === undefined ? [] : [`包含存档 ${literal(world)} 的数据包。`]), '',
-    `已计算 ${stats.filesHashed} 份文件的 SHA-256，读取 ${stats.bytesRead} 字节，用时 ${stats.elapsedMs} ms。`,
-    `发现 ${stats.duplicates} 份重复内容，保存 ${stats.snapshots} 份文本快照。完整路径、哈希与 Mod 声明见同目录的 manifest.json。`,
-    '', '| 文件类型 | 路径数 |', '| --- | ---: |',
-  ];
-  const counts = new Map();
-  for (const item of items) counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
-  for (const [kind, label] of intakeKinds) lines.push(`| ${label} | ${counts.get(kind) ?? 0} |`);
-  const mods = items.filter(item => item.kind === 'mod');
-  if (mods.length) {
-    const recognized = mods.filter(item => item.jar?.status === 'recognized').length;
-    lines.push('', '## Mod 声明', '',
-      `${recognized} 份 JAR 含可读取的 Mod 声明，${mods.filter(item => !item.enabled).length} 份标记为禁用。识别依据是本地元数据。`, '');
-    for (const item of mods.slice(0, 15)) {
-      const summary = item.jar.mods.slice(0, 5).map(mod => literal(mod.id) + (mod.version ? ' ' + literal(mod.version) : '')).join('、');
-      const note = item.duplicateOf ? `，内容同 ${literal(item.duplicateOf)}` : '';
-      lines.push(`- ${literal(item.path)} · ${summary || '声明待查'}${item.enabled ? '' : '，禁用'}${note}`);
-    }
-    if (mods.length > 15) lines.push(`- 另有 ${mods.length - 15} 份，见 Manifest。`);
+async function localReview(root, target, manifest) {
+  if (!target) return;
+  try {
+    const info = await inspectTarget(root, target);
+    const compare = createTargetComparison(info, target);
+    const items = manifest.items.map(item => ({ path: item.path, comparison: compare(item) }));
+    return { target, items, offline: true, missingLocked: missingLockedProjects(info.lock, items) };
+  } catch (error) {
+    return { target, error: error instanceof SyntaxError ? '请检查 pakku.json 和 pakku-lock.json 的格式' : error.message };
   }
-  const snapshots = items.filter(item => item.snapshot && item.snapshot === 'files/' + item.path);
-  if (snapshots.length) {
-    lines.push('', '## 可审查的文本', '');
-    for (const item of snapshots.slice(0, 15)) lines.push('- ' + literal(item.snapshot));
-    if (snapshots.length > 15) lines.push(`- 另有 ${snapshots.length - 15} 份，见 files/。`);
-  }
-  if (issues.length) {
-    lines.push('', '## 扫描提示', '');
-    for (const issue of issues.slice(0, 10)) lines.push(`- ${literal(issue.path)} · ${literal(issue.reason)}`);
-    if (issues.length > 10) lines.push(`- 另有 ${issues.length - 10} 条，见 Manifest。`);
-  }
-  return lines.join('\n') + '\n';
 }
 
 function contains(parent, child) {
@@ -64,7 +29,8 @@ function contains(parent, child) {
 }
 
 // Stage and publish on the same volume. Windows requires moving a nonempty current aside first.
-export async function runIntake(root, directory, { world } = {}) {
+export async function runIntake(root, directory, { world, target, signal } = {}) {
+  signal?.throwIfAborted();
   const source = await fs.realpath(path.resolve(directory));
   if (!(await fs.stat(source)).isDirectory()) throw new Error('采集来源必须是游戏目录');
   await fs.access(source, constants.R_OK | constants.X_OK);
@@ -94,18 +60,27 @@ export async function runIntake(root, directory, { world } = {}) {
     await fs.mkdir(path.join(next, 'files'), { recursive: true });
     const scannedAt = new Date().toISOString();
     const start = performance.now();
-    const { items, issues, stats } = await scanInstance(source, next, { world });
+    const { items, issues, stats } = await scanInstance(source, next, { world, signal });
+    signal?.throwIfAborted();
+    const instance = target && { id: target.id, path: target.path };
     const manifest = {
-      schema: 1, scanId: randomUUID(), source, world, scannedAt,
+      schema: 1, scanId: randomUUID(), source, world, scannedAt, target: instance,
       stats: { ...stats, elapsedMs: Math.round(performance.now() - start) }, items, issues,
     };
+    manifest.previousComparison = compareScans(manifest, await stageSources(root, next, manifest, instance));
+    const review = await localReview(root, instance, manifest);
+    if (review?.error) manifest.comparisonError = review.error;
+    if (review?.missingLocked) manifest.missingLocked = review.missingLocked;
+    manifest.summary = summarizeIntake(manifest, review);
     await fs.writeFile(path.join(next, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
-    await fs.writeFile(path.join(next, 'report.md'), renderReport(manifest));
+    await fs.writeFile(path.join(next, 'report.md'), renderIntakeReport(manifest, review));
+    signal?.throwIfAborted();
     if (existing) {
       await fs.rename(current, previous);
       keepBackup = true;
     }
     try {
+      signal?.throwIfAborted();
       await fs.rename(next, current);
     } catch (error) {
       if (keepBackup) {

@@ -1,5 +1,6 @@
 import { run } from './lib/pakku.mjs';
 import { validateMetadata } from './lib/check.mjs';
+import { savedSource } from './lib/intake-sources.mjs';
 import { readJson, safePath } from './lib/workspace.mjs';
 import { renderSelection } from './menu-components.mjs';
 
@@ -57,13 +58,24 @@ export async function homeState(root, workspace, target) {
   const locked = ['实例 Mod', mods];
   const sourceMods = ['实机 Mod', jars];
   const destination = ['实例目录', target?.path ?? pending];
+  let intakeFacts = hasIntake ? [['上次采集', count], sourceMods, ['实机配置', configs], ['实机目录', source]] :
+    [['上次采集', count], ['实机目录', '共享或版本隔离'], ['存档数据包', '按需选择'], ['写入位置', '.intake/current/']];
+  if (target && hasIntake) {
+    try {
+      const saved = await savedSource(root, target);
+      intakeFacts = saved ?
+        [['上次采集', saved.items.length + ' 个文件'], ['存档数据包', saved.world ?? '未采集'], ['实机目录', saved.source]] :
+        [['实机目录', '尚未设置'], ['存档数据包', '按需选择'], ['写入位置', '.intake/current/']];
+    } catch {
+      intakeFacts = [['实机记录', '读取失败']];
+    }
+  }
   return {
     canSwitch: workspace?.targets.length > 1,
     summary: { game, loader, name },
     facts: [
-      hasIntake ? [['上次采集', count], sourceMods, ['实机配置', configs], ['实机目录', source]] :
-        [['上次采集', count], ['实机目录', '共享或版本隔离'], ['存档数据包', '按需选择'], ['写入位置', '.intake/current/']],
-      hasIntake ? [sourceMods, locked, ['实机配置', configs], ['采集清单', count]] :
+      intakeFacts,
+      hasIntake ? [sourceMods, locked, ['实机配置', configs], ['采集清单', count], ['采集来源', source]] :
         [['采集清单', count], locked, destination, ['下一步', '先从实机采集']],
       [['整合包', name], ['Minecraft', game], ['加载器', loader], ['产物', artifacts]],
       [['已暂存', staged], ['提交范围', '仅暂存区'], ['提交助手', 'czg'], ['推送', '手动']],

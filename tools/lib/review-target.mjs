@@ -19,9 +19,10 @@ function lockComparison(lock) {
   for (const project of lock.projects ?? []) {
     const kind = { MOD: 'mod', RESOURCE_PACK: 'resourcepack', SHADER: 'shaderpack' }[project.type];
     if (!kind) continue;
+    const lockedPlatforms = [...new Set((project.files ?? []).map(f => f.type))];
     const side = { BOTH: 'common', CLIENT: 'client', SERVER: 'server' }[project.side] ?? null;
     const files = (project.files ?? []).map(file => ({
-      pakkuId: project.pakku_id,
+      pakkuId: project.pakku_id, lockedPlatforms,
       side,
       platform: file.type,
       projectId: String(project.id?.[file.type] ?? file.parent_id ?? ''),
@@ -42,7 +43,7 @@ function lockComparison(lock) {
       if (id == null || id === '') continue;
       // A multiplatform project can have an ID on both services but a file on only one.
       const details = platformFiles.length ? platformFiles : files;
-      const fallback = { pakkuId: project.pakku_id, side, platform, projectId: String(id), fileId: null, fileName: null };
+      const fallback = { pakkuId: project.pakku_id, lockedPlatforms, side, platform, projectId: String(id), fileId: null, fileName: null };
       for (const file of details.length ? details : [fallback]) append(byProject, platform + ':' + id, file);
     }
   }

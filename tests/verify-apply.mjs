@@ -39,7 +39,8 @@ export async function verifyApprovedFeature(root, target, other, cli, reviewFrom
   assert.equal(reviewed.instance.text, code);
   const { scanId } = await read('.intake/current/manifest.json');
   const destination = '.pakku/overrides/' + recipe;
-  await put('.intake/current/proposal.json', json({ schema: 1, scanId, target: target.id, features: [
+  const proposal = '.intake/current/targets/' + target.id + '/proposal.json';
+  await put(proposal, json({ schema: 1, scanId, target: target.id, features: [
     { id: 'recipe', title: '用脚本替代旧配方 Mod', operations: [
       { type: 'file', path: recipe, destination, side: 'common' },
       { type: 'dependency', action: 'remove', from: retired },
@@ -109,7 +110,7 @@ export async function verifyApprovedFeature(root, target, other, cli, reviewFrom
   // A fresh intake has no proposal. Adopt just the selected config through the same publish/build path.
   cli('intake', path.join(root, game));
   cli('review', '--target', target.id, '--offline');
-  await assert.rejects(fs.access(path.join(root, '.intake/current/proposal.json')), { code: 'ENOENT' });
+  await assert.rejects(fs.access(path.join(root, proposal)), { code: 'ENOENT' });
   const configLog = [];
   await reviewFromMenu(root, target, {
     write: line => configLog.push(line),
@@ -136,7 +137,7 @@ export async function verifyApprovedFeature(root, target, other, cli, reviewFrom
   }, () => true);
   assert.equal(await fs.readFile(path.join(root, target.path, visual), 'utf8'), '{"enabled":true}\n');
   assert.deepEqual(status(), [lockPath, target.path + '/' + destination, target.path + '/' + visual].sort());
-  await assert.rejects(fs.access(path.join(root, '.intake/current/proposal.json')), { code: 'ENOENT' });
+  await assert.rejects(fs.access(path.join(root, proposal)), { code: 'ENOENT' });
   const configOut = /产物：(.+)/.exec(configLog.join('\n'))[1].trim();
   for (const artifact of (await read(path.relative(root, path.join(configOut, 'build-report.json')))).artifacts) {
     const archive = unzipSync(await fs.readFile(path.join(configOut, artifact.name)));

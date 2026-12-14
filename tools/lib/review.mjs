@@ -4,6 +4,8 @@ import path from 'node:path';
 import { inspectTarget } from './check.mjs';
 import { inspectJar } from './intake-jar.mjs';
 import { enrichJarFingerprints } from './intake-scan.mjs';
+import { missingLockedProjects, renderIntakeReport, summarizeIntake } from './intake-report.mjs';
+import { readTargetRecord, reviewDirectory } from './review-records.mjs';
 import { lookupReleases } from './review-platforms.mjs';
 import { createTargetComparison, isTargetMod } from './review-target.mjs';
 import { readJson, safePath } from './workspace.mjs';
@@ -32,18 +34,14 @@ async function readInstanceManifest(root) {
 
 async function readMatchingReview(root, manifest, target) {
   const next = '请重新运行 pnpm review --target ' + target.id;
-  let bytes;
-  try {
-    bytes = await fs.readFile(await safePath(root, '.intake/current/review.json'));
-  } catch (error) {
-    if (error.code === 'ENOENT') return {};
-    throw error;
-  }
+  const record = await readTargetRecord(root, target, 'review.json');
+  if (!record) return {};
+  const { bytes, file } = record;
   let review;
   try {
     review = JSON.parse(bytes.toString('utf8'));
   } catch (error) {
-    if (error instanceof SyntaxError) return { reason: '.intake/current/review.json 不是有效的 JSON，' + next };
+    if (error instanceof SyntaxError) return { reason: file + ' 不是有效的 JSON，' + next };
     throw error;
   }
   if (review?.schema !== 1 || manifest.scanId !== review.scanId || !Array.isArray(review.items)) {
@@ -52,7 +50,7 @@ async function readMatchingReview(root, manifest, target) {
   if (review.target?.id !== target.id || review.target.path !== target.path) {
     return { reason: '当前审查属于其他实例，' + next };
   }
-  return { review, bytes };
+  return { review, bytes, file };
 }
 
 function sourceFingerprint(info, target) {
@@ -172,7 +170,8 @@ async function identityConflicts(items, info, target, issues) {
 }
 
 // Hold the intake writer's lock only while publishing. A new scan can proceed while APIs are busy.
-async function publish(root, review) {
+async function publish(root, manifest, review) {
+  const report = renderIntakeReport(manifest, review);
   const pending = await safePath(root, '.intake/.pending');
   try {
     await fs.mkdir(pending);
@@ -182,9 +181,16 @@ async function publish(root, review) {
   }
   try {
     if ((await readInstanceManifest(root)).scanId !== review.scanId) throw new Error('采集结果已更换，请重新审查');
+    const dir = await safePath(root, reviewDirectory(review.target));
+    await fs.mkdir(dir, { recursive: true });
+    const reviewFile = await safePath(dir, 'review.json');
+    const reportFile = await safePath(dir, 'report.md');
     const staged = path.join(pending, 'review.json');
+    const summary = path.join(pending, 'report.md');
     await fs.writeFile(staged, JSON.stringify(review, null, 2) + '\n', { flag: 'wx' });
-    await fs.rename(staged, await safePath(root, '.intake/current/review.json'));
+    await fs.writeFile(summary, report, { flag: 'wx' });
+    await fs.rename(summary, reportFile);
+    await fs.rename(staged, reviewFile);
   } finally {
     await fs.rm(pending, { recursive: true, force: true });
   }
@@ -211,6 +217,8 @@ export async function reviewIntake(root, target, { offline = false, curseforgeKe
       sourceSha256: sourceFingerprint(info, target) },
     items, conflicts, issues,
   };
-  await publish(root, review);
+  review.missingLocked = missingLockedProjects(info.lock, items);
+  review.summary = summarizeIntake(manifest, review);
+  await publish(root, manifest, review);
   return review;
 }

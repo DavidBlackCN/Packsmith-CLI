@@ -3,35 +3,11 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import pkg from '../package.json' with { type: 'json' };
 import { bootstrap, requireSuccess, run, tool, verifiedTool } from './lib/pakku.mjs';
-import { printBootstrap, printIntake } from './lib/command-output.mjs';
+import { printBootstrap } from './lib/command-output.mjs';
 import { loadWorkspace, readJson, selectTarget } from './lib/workspace.mjs';
 import { isCI, multiline, terminal } from './lib/terminal.mjs';
 import { homeActions, homeState } from './menu-home.mjs';
 import { createMenuUi, MenuCancelled, switchTarget } from './menu-ui.mjs';
-
-async function collect(root, ui) {
-  let directory;
-  for (;;) {
-    directory = (await ui.ask('游戏目录', { section: 'INTAKE', initialValue: directory,
-      context: '选择直接包含 mods、config 或 kubejs 的目录。采集成功后替换上次清单。' })).replace(/^"(.*)"$/u, '$1');
-    if (!directory) return;
-    const steps = [['游戏目录', directory]];
-    let world;
-    for (;;) {
-      const includeWorld = await ui.confirm('同时采集指定存档中的数据包？', { section: 'INTAKE', steps,
-        noLabel: '否，只采集游戏目录', yesLabel: '是，指定存档' });
-      if (includeWorld === null) break;
-      if (includeWorld) {
-        world = await ui.ask('存档目录名', { section: 'INTAKE', steps, context: '输入该实机 saves 下的文件夹名' });
-        if (!world) continue;
-      }
-      const { intakeKinds, runIntake } = await import('./lib/intake.mjs');
-      ui.status('progress', '正在采集实机…');
-      printIntake(await runIntake(root, path.resolve(root, directory), { world: world || undefined }), intakeKinds, ui.write);
-      return;
-    }
-  }
-}
 
 async function ensurePakku(root, ui) {
   const spec = await tool(root);
@@ -111,7 +87,8 @@ export async function runMenu(root, ui) {
         const { pickTarget } = await import('./menu-targets.mjs');
         current = await pickTarget(root, workspace, current, ui) ?? current;
       } else if (choice === 0) {
-        await collect(root, ui);
+        const { collect } = await import('./menu-intake.mjs');
+        await collect(root, current, ui);
       } else if (choice === 3) {
         await commitStaged(root, ui);
       } else if (choice === 4) {

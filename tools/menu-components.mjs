@@ -64,7 +64,7 @@ const sections = {
   'INST DEPS': '实例内容', 'LOCKED DEPS': '已锁定', 'DEP ACTION': '操作', 'DEP RELEASE': '发布文件',
   'DEP SOURCE': '发布平台', 'ADD DEPS': '添加依赖', 'REMOVE DEPS': '批量移除', 'DEP RESULTS': '搜索结果',
   'DEP UPDATES': '检查更新', 'DEP SELECT': '可更新', 'DEP REPORT': '更新详情', 'CONFIRM DEPS': '确认变更',
-  'REVIEW MODE': '对照方式', 'REVIEW ACTION': '选择内容', 'FEATURE SELECTION': '功能提案',
+  'REVIEW MODE': '对照方式', 'REVIEW ACTION': '选择内容', 'FEATURE SELECTION': '功能提案', 'REVIEW DEPS': '实机依赖',
   'CONFIG DIFF': '配置文件', 'CONFIG DESTINATION': '分发位置', 'CONFIG SELECTION': '采纳配置', APPLY: '应用改动',
   'MANAGE TARGETS': '管理工程', 'SELECT TARGET': '选择实例', 'SELECT TARGETS': '实例', 'DEFAULT INSTANCE': '默认实例',
   'CHECK & BUILD': '检查与构建', 'TARGET ARTIFACTS': '构建产物', BOOTSTRAP: '准备构建工具',

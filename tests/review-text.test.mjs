@@ -75,7 +75,7 @@ test('已有审查须匹配采集与实例，缺失或损坏时仍能选择重�
   const saved = await reviewIntake(f.root, f.target, { offline: true });
   const result = await load();
   assert.deepEqual(result.review, JSON.parse(JSON.stringify(saved)));
-  assert.deepEqual(result.bytes, await fs.readFile(path.join(f.current, 'review.json')));
+  assert.deepEqual(result.bytes, await fs.readFile(path.join(f.current, 'targets/fabric/review.json')));
   await f.put(pack, 'pakku-lock.json', JSON.stringify({ ...lock, projects: [] }));
   const warnings = [];
   await reviewFromMenu(f.root, f.target, {
@@ -97,7 +97,7 @@ test('已有审查须匹配采集与实例，缺失或损坏时仍能选择重�
   await fs.unlink(path.join(pack, '.pakku/overrides/config/new.toml'));
   assert.ok((await load()).review);
   delete saved.target.sourceSha256;
-  await f.put(f.current, 'review.json', JSON.stringify(saved));
+  await f.put(f.current, 'targets/fabric/review.json', JSON.stringify(saved));
   assert.match((await load()).reason, /旧审查/);
 });
 

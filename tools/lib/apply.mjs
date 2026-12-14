@@ -9,17 +9,20 @@ import { inspectTarget } from './check.mjs';
 import { requireSuccess, run, sha256 } from './pakku.mjs';
 import { readReviewEvidence } from './review.mjs';
 import { createTargetComparison } from './review-target.mjs';
-import { readJson, safePath } from './workspace.mjs';
+import { reviewDependencyOptions } from './review-dependencies.mjs';
+import { readTargetRecord, reviewDirectory } from './review-records.mjs';
+import { safePath } from './workspace.mjs';
 
 const json = value => JSON.stringify(value, null, 2) + '\n';
 
 export async function readProposalFeatures(root, scanId, target) {
+  const record = await readTargetRecord(root, target, 'proposal.json');
+  if (!record) return { reason: '请将功能提案写入 ' + reviewDirectory(target) + '/proposal.json' };
   let proposal;
   try {
-    proposal = await readJson(await safePath(root, '.intake/current/proposal.json'));
+    proposal = JSON.parse(record.bytes.toString('utf8'));
   } catch (error) {
-    if (error.code === 'ENOENT') return { reason: '请将功能提案写入 .intake/current/proposal.json' };
-    if (error instanceof SyntaxError) throw new Error('.intake/current/proposal.json 不是有效的 JSON，请检查提案格式', { cause: error });
+    if (error instanceof SyntaxError) throw new Error(record.file + ' 不是有效的 JSON，请检查提案格式', { cause: error });
     throw error;
   }
   if (proposal?.schema !== 1 || proposal.scanId !== scanId || proposal.target !== target.id) {
@@ -156,6 +159,22 @@ export async function prepareConfigSelection(root, target, reviewHash, choices) 
   return prepareFeatures(root, context, features, 'configs');
 }
 
+export async function prepareDependencySelection(root, target, review, operations, { execute, signal, onProgress } = {}) {
+  signal?.throwIfAborted();
+  const context = await readReviewEvidence(root, target);
+  if (JSON.stringify(context.review) !== JSON.stringify(review)) {
+    throw new Error('选择期间审查已更换，请重新选择依赖');
+  }
+  if (!operations.length) throw new Error('请选择要采纳的依赖');
+  const candidates = reviewDependencyOptions(context.review, target);
+  const features = operations.map(op => {
+    const row = candidates.find(candidate => isDeepStrictEqual(candidate.operation, op));
+    if (!row) throw new Error('所选依赖缺少明确的兼容发布文件，请重新对照：' + op.path);
+    return { id: op.path, title: row.releases[op.platform].fileName, operations: [op] };
+  });
+  return prepareFeatures(root, { ...context, execute, signal, onProgress }, features, 'dependencies');
+}
+
 async function prepareFeatures(root, context, features, selection) {
   const { target } = context;
   const operations = selectedOperations(features);
@@ -182,6 +201,7 @@ async function prepareFeatures(root, context, features, selection) {
     const bytes = json(plan), id = sha256(bytes);
     await fs.writeFile(path.join(record, 'plan.json'), bytes);
     const destination = await safePath(store, id);
+    context.signal?.throwIfAborted();
     try {
       await fs.rename(record, destination);
     } catch (error) {
