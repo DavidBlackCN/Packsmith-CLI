@@ -68,6 +68,21 @@ test('长列表的键盘窗口围绕焦点，长路径在窄屏详情中完整�
   assert.equal(width('测e\u0301👩‍🔧'), 5);
 });
 
+test('确认操作在宽屏和窄屏始终上下排列，提示向下选择，默认选否', () => {
+  const options = ['否，只采集游戏目录', '是，指定存档'].map((text, index) => ({ text, index }));
+  for (const columns of [44, 80, 120, 168]) {
+    for (const active of [0, 1]) {
+      const plain = stripVTControlCharacters(view({ options, active, columns, confirm: {}, color: true }));
+      const lines = plain.split('\n');
+      const row = lines.findIndex(line => line.includes(options[0].text));
+      assert.ok(row >= 0 && lines[row + 1].includes(options[1].text));
+      assert.ok(lines[row + active].includes('▌'));
+      assert.match(plain, /↑↓/);
+      assert.doesNotMatch(plain, /←→/);
+    }
+  }
+});
+
 test('确认按默认否排列，警告、完整预览 ID 和实际目标路径在短屏上仍可读', () => {
   const id = 'e37c09fa'.repeat(8);
   const target = 'packs/我的整合包' + '/服务器配置'.repeat(8);

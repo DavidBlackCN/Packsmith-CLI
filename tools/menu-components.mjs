@@ -169,10 +169,10 @@ function withoutTarget(target, context) {
   return context;
 }
 
-function instructions(ui, { home, multiple, confirm, paired, filter, editing, options, checked, backLabel }) {
+function instructions(ui, { home, multiple, confirm, filter, editing, options, checked, backLabel }) {
   if (ui.ascii && home) return ui.keys([['数字 + Enter', '选择'], ['0 / Ctrl+C', '退出']]);
   const keys = [];
-  if (!ui.ascii && options.length) keys.push([paired ? '←→' : '↑↓', '移动']);
+  if (!ui.ascii && options.length) keys.push(['↑↓', '移动']);
   if (confirm) {
     keys.push(['Enter', ui.ascii ? '默认否' : '确定'], ['1 / 2', '选择'], ['y / 是 + Enter', '同意']);
   } else {
@@ -193,7 +193,7 @@ function instructions(ui, { home, multiple, confirm, paired, filter, editing, op
   return ui.keys(keys);
 }
 
-function checklist(ui, options, active, confirm, header, footer, paired) {
+function checklist(ui, options, active, confirm, header, footer) {
   const { size, dim, finish, ascii, edge } = ui;
   const body = [];
   // Never elide data the user is asked to approve.
@@ -205,8 +205,7 @@ function checklist(ui, options, active, confirm, header, footer, paired) {
     else body.push(...wrap(name, size).map(dim), ...wrap(text, size));
   }
   if (confirm.warning) body.push(...wrap('! ' + field(confirm.warning), size).map(ui.alert));
-  const actions = options.map((option, i) => ui.choice(option, i === active, paired || size));
-  if (paired) actions.splice(0, 2, fit(actions[0], paired) + '  ' + fit(actions[1], paired));
+  const actions = options.map((option, i) => ui.choice(option, i === active, size));
   if (body.length) header.push(edge((ascii ? '-' : '─').repeat(size)));
   return finish([...header, ...body, '', ...actions, '', ...footer]);
 }
@@ -250,10 +249,8 @@ export function renderSelection(props = {}) {
   if (steps?.length) header.push(...ui.history(steps));
   if (!home && title) header.push(...wrap(field(title), size).map(ui.strong));
   if (props.notice) header.push(...wrap('! ' + field(props.notice), size).map(ui.alert));
-  const half = Math.floor((size - 2) / 2);
-  const paired = confirm && !ascii && options.length === 2 && options.every(o => width(field(o.text)) + 8 <= half) ? half : 0;
-  const foot = instructions(ui, { home, multiple, confirm, paired, filter, editing, options, checked, backLabel });
-  if (confirm) return checklist(ui, options, active, confirm, header, foot, paired);
+  const foot = instructions(ui, { home, multiple, confirm, filter, editing, options, checked, backLabel });
+  if (confirm) return checklist(ui, options, active, confirm, header, foot);
 
   if (multiple) header.push(hot(shorten('已选 ' + checked.size + ' 项 / 共 ' + total + ' 项')));
   if (filter || editing) header.push(hot(shorten('筛选  /' + field(filter) + '  ·  ' + options.length + ' 项')));
