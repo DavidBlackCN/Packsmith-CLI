@@ -74,7 +74,7 @@ async function main(args) {
   }
   if (isIntake) {
     if (positionals.length !== 1 || !positionals[0]) throw new Error('用法：pnpm intake "<游戏目录>" [--target <id>] [--world <存档目录名>]');
-    const { intakeKinds, runIntake } = await import('./lib/intake.mjs');
+    const { runIntake } = await import('./lib/intake.mjs');
     let workspace;
     try {
       workspace = await loadWorkspace(root);
@@ -85,7 +85,7 @@ async function main(args) {
     const target = workspace && (values.target !== undefined || workspace.defaultTarget || workspace.targets.length === 1)
       ? selectTarget(workspace, values.target) : undefined;
     console.log(terminal().warn('采集成功后会替换 .intake/current/ 中的上次清单及各实例的审查和提案。'));
-    printIntake(await runIntake(root, positionals[0], { world: values.world, target }), intakeKinds);
+    printIntake(await runIntake(root, positionals[0], { world: values.world, target }));
     return;
   }
   if (!hasTarget && command !== 'targets') {

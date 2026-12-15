@@ -259,7 +259,7 @@ export async function menuDependencies(root, target, ui, ensurePakku, options = 
     if (groups.has(category)) {
       if (await manageCategory(ui, context, lock, kinds[category], groups.get(category), options, commit)) continue;
     }
-    const index = await ui.choose('管理当前实例', ['添加依赖', '检查更新', ...Object.values(kinds)], {
+    const index = await ui.choose('管理当前实例', ['添加依赖', '检查更新', ...Object.values(kinds), '配置管理'], {
       section: 'INST DEPS', context: context + '  ·  已锁定 ' + projects.length + ' 个依赖',
       descriptions: [
         { detail: '按名称、链接或 ID 添加 Mod、资源包或光影',
@@ -269,12 +269,16 @@ export async function menuDependencies(root, target, ui, ensurePakku, options = 
         ...Object.keys(kinds).map(type => ({
           detail: groups.has(type) ? '已锁定 ' + groups.get(type).length + ' 项，可指定版本或移除。' : '尚未添加，请使用「添加依赖」。',
         })),
+        { detail: '核对已托管配置，或从本次实机采集中选择要导入的配置。', keywords: 'config 配置 导入' },
       ],
     });
     if (index === null) return;
     category = index >= 2 ? Object.keys(kinds)[index - 2] : null;
     if (index === 0) await chooseReleases(ui, context, lock, null, options, commit);
     else if (index === 1) await reviewUpdates(ui, context, lock, projects, options, commit);
-    else if (!groups.has(category)) ui.status('info', '当前实例没有' + kinds[category] + '，请使用「添加依赖」。');
+    else if (!category) {
+      const { manageConfigs } = await import('./menu-review.mjs');
+      await manageConfigs(root, target, ui, ensurePakku);
+    } else if (!groups.has(category)) ui.status('info', '当前实例没有' + kinds[category] + '，请使用「添加依赖」。');
   }
 }

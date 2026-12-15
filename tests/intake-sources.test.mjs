@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { zipSync } from 'fflate';
 import { runIntake } from '../tools/lib/intake.mjs';
 import { forgetSource, savedSource } from '../tools/lib/intake-sources.mjs';
 import { runMenu } from '../tools/menu.mjs';
@@ -40,6 +41,33 @@ const basic = {
   ask: () => assert.fail('不应要求重新输入目录'),
   confirm: () => assert.fail('不应要求重新选择存档'),
 };
+
+test('实机索引保留明确的声明版本，换版、禁用、重新启用和改名各自只报一次', async t => {
+  const { root, a, gameA, read } = await setup(t);
+  const mods = path.join(gameA, 'mods');
+  await fs.mkdir(mods);
+  const file = name => path.join(mods, name);
+  const write = (name, version) => fs.writeFile(file(name), zipSync({
+    'fabric.mod.json': Buffer.from(JSON.stringify({ schemaVersion: 1, id: 'alpha', version })),
+  }));
+  const scan = () => runIntake(root, gameA, { target: a });
+  await write('one.jar', '1.0');
+  await scan();
+  const source = await savedSource(root, a);
+  assert.deepEqual(source.items.find(i => i.path === 'mods/one.jar').mod, { id: 'alpha', version: '1.0' });
+  assert.deepEqual(Object.keys(source.items.find(i => i.path === 'config/game.toml')), ['path', 'sha256']);
+  await fs.unlink(file('one.jar'));
+  await write('two.jar', '2.0');
+  const next = await scan();
+  assert.deepEqual(next.summary.delta, { version: 1 });
+  assert.deepEqual(next.previousComparison.removed, ['mods/one.jar']);
+  assert.match(await read('report.md'), /版本变化.*1\.0.*→.*2\.0.*one\.jar.*two\.jar/);
+  for (const [from, to, action] of [['two.jar', 'two.jar.disabled', 'disabled'],
+    ['two.jar.disabled', 'two.jar', 'enabled'], ['two.jar', 'other.jar', 'renamed']]) {
+    await fs.rename(file(from), file(to));
+    assert.deepEqual((await scan()).summary.delta, { [action]: 1 });
+  }
+});
 
 test('重开菜单按实例分别复用目录和存档，重采比较各自的上次记录', async t => {
   const { root, a, b, gameA, gameB, put, manifest, read } = await setup(t);

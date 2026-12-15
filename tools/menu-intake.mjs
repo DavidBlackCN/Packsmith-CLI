@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { printIntake } from './lib/command-output.mjs';
-import { intakeKinds, runIntake } from './lib/intake.mjs';
+import { runIntake } from './lib/intake.mjs';
 import { forgetSource, savedSource } from './lib/intake-sources.mjs';
 
 async function promptSource(root, ui) {
@@ -73,5 +73,5 @@ export async function collect(root, target, ui) {
   if (!selected) return;
   const scan = signal => runIntake(root, selected.source, { world: selected.world, target, signal });
   const manifest = ui.progress ? await ui.progress('正在采集实机…', scan) : await scan();
-  if (manifest) printIntake(manifest, intakeKinds, ui.write);
+  if (manifest) printIntake(manifest, ui.write);
 }

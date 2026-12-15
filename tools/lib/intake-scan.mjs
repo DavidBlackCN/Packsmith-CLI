@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { managedPath, portablePath, publicContent } from './content-policy.mjs';
 import { CurseForgeFingerprint, normalizedLength } from './curseforge-fingerprint.mjs';
+import { isBackupPath } from './intake-configs.mjs';
 import { inspectJar } from './intake-jar.mjs';
 import { safePath } from './workspace.mjs';
 
@@ -14,7 +15,7 @@ const roots = new Map([
 ]);
 const skippedDirectories = new Set(['logs', 'cache', 'caches', '.cache', '.git', '.intake', 'node_modules']);
 export const textExtension = /\.(?:js|mjs|ts|zs|json5?|toml|ya?ml|properties|mcmeta|mcfunction|snbt|glsl|vsh|fsh|lang|txt)$/i;
-const jarName = /\.jar(\.(?:disabled?|bak))?$/i;
+const jarName = /\.jar(?:\.disabled?)?$/i;
 export const maxTextSize = 256 * 1024;
 const chunkSize = 128 * 1024;
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -41,7 +42,7 @@ async function discover(source, world, issues, signal) {
       const relative = `${name}/${entry.name}`;
       const gamePath = `${policyPath}/${entry.name}`;
       const lower = entry.name.toLowerCase();
-      if (skippedDirectories.has(lower) || /\.log(?:\.gz)?$/.test(lower) ||
+      if (skippedDirectories.has(lower) || isBackupPath(lower) || /\.log(?:\.gz)?$/.test(lower) ||
           relative.toLowerCase() === 'kubejs/exported') continue;
       try {
         managedPath(gamePath);

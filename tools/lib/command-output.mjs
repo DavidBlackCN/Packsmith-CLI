@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { changeNames, comparisonCounts, inventoryCounts } from './intake-report.mjs';
 import { reviewDirectory } from './review-records.mjs';
 import { field, terminal } from './terminal.mjs';
 
@@ -44,39 +45,34 @@ export function printTargets(workspace, write = console.log) {
   if (workspace.targets.length > 1 && !workspace.defaultTarget) write('运行目标命令时，请用 --target <id> 选择。');
 }
 
-export function printIntake(manifest, kinds, write = console.log) {
+export function printIntake(manifest, write = console.log) {
   const style = heading('INTAKE', write);
-  const { items, issues, stats } = manifest;
+  const { summary } = manifest;
   write('实机：' + field(manifest.source));
   if (manifest.world !== undefined) write('存档：' + field(manifest.world));
-  write('已记录候选路径：' + items.length);
   const previous = manifest.previousComparison;
   if (previous?.status === 'compared') {
-    write('与上次实机采集相比：新增 ' + previous.added.length + ' · 变化 ' + previous.changed.length +
-      ' · 未再检出 ' + previous.removed.length + ' · 相同 ' + previous.unchanged);
+    const changes = Object.entries(summary.delta).map(([key, count]) => changeNames[key] + ' ' + count);
+    write('本轮变化  ' + (changes.join(' · ') || '没有需要处理的新变化'));
   } else if (previous) {
     const reasons = { first: '首次采集', 'source-changed': '实机目录已更换', 'world-changed': '存档范围已变化' };
     write(reasons[previous.status] + '，没有可比较的上次采集。');
   }
+  const categories = inventoryCounts(summary);
+  if (categories.length) write(categories.join(' · '));
   if (manifest.comparisonError) write(style.warn(field(manifest.comparisonError)));
   else if (manifest.target && manifest.summary) printComparison(manifest.target, manifest.summary, write);
-  const counts = countBy(items, item => item.kind);
-  for (const [kind, label] of kinds) write('  ' + label + '  ' + (counts.get(kind) ?? 0));
-  write('完成哈希计算：' + stats.filesHashed + ' 份文件');
-  write('重复内容：' + stats.duplicates + ' 份  ·  已保存文本快照：' + stats.snapshots + ' 份');
-  write('实际读取：' + stats.bytesRead + ' 字节  ·  扫描耗时：' + stats.elapsedMs + ' ms');
-  if (issues.length) write(style.warn('采集记录了 ' + issues.length + ' 条问题，详情见报告。'));
+  if (summary.duplicates) write(style.warn('重复 JAR  ' + summary.duplicates + ' 份'));
+  if (summary.issues) write(style.warn('采集记录了 ' + summary.issues + ' 条提示，详情见报告。'));
   write('报告：.intake/current/report.md');
-  write('清单：.intake/current/manifest.json');
   write(style.ok('采集完成。'));
 }
 
 function printComparison(target, summary, write) {
-  const counts = summary.statuses;
-  write('与实例 ' + field(target.id) + ' 相比：新增候选 ' + counts.unmapped + ' · 内容变化 ' +
-    (counts.different + counts.mixed) + ' · 同项目其他版本 ' + counts['possible-replacement'] +
-    ' · 已锁定或相同 ' + (counts.locked + counts.same));
+  const counts = summary.comparison ? comparisonCounts(summary) : [];
+  if (counts.length) write('与实例 ' + field(target.id) + ' 相比  ' + counts.join(' · '));
   if (summary.missingLocked) write('实例已锁定但实机未检出：' + summary.missingLocked + ' 个项目');
+  if (summary.missingConfigs) write('实机未检出已托管配置  ' + summary.missingConfigs + ' 份');
 }
 
 export function printReview(target, review, write = console.log, { compact = false } = {}) {
@@ -88,7 +84,11 @@ export function printReview(target, review, write = console.log, { compact = fal
   const dir = review.summary ? reviewDirectory(target) : '.intake/current';
   if (compact) write(style.ok(mode + '审查  ·  ' + field(target.id) + '  ·  ' + dir + (review.summary ? '/report.md' : '/review.json')));
   else write('模式：' + mode);
-  if (review.summary) printComparison(target, review.summary, write);
+  if (review.summary?.counts) {
+    const categories = inventoryCounts(review.summary);
+    if (categories.length) write(categories.join(' · '));
+    printComparison(target, review.summary, write);
+  }
   if (mods.length || !compact) write('JAR 路径：' + mods.length + ' 条  ·  实例已锁定：' + locked.length + ' 条');
   if (!compact) write('已锁定并跳过平台查询：' + (mods.length - platformRows.length) + ' 条');
   for (const [platform, name] of Object.entries(platforms)) {

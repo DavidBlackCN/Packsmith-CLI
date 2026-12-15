@@ -184,7 +184,7 @@ test('批量新增由用户分别选定版本，再一次核对两项变更', as
       assert.ok(chosen.length);
       assert.match(context, /pack/);
       if (chosen.length === 6) {
-        assert.deepEqual(labels, ['添加依赖', '检查更新', 'Mod', '资源包', '光影']);
+        assert.deepEqual(labels, ['添加依赖', '检查更新', 'Mod', '资源包', '光影', '配置管理']);
         assert.match(context, /已锁定 0 个/);
       }
       if (chosen.length === 3) assert.equal(initialIndex, 1);

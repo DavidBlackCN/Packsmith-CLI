@@ -3,21 +3,24 @@ import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { inspectTarget } from './check.mjs';
-import { compareScans, missingLockedProjects, renderIntakeReport, summarizeIntake } from './intake-report.mjs';
+import { missingConfigs } from './intake-configs.mjs';
+import { missingLockedProjects, renderIntakeReport, summarizeIntake } from './intake-report.mjs';
 import { scanInstance } from './intake-scan.mjs';
-import { stageSources } from './intake-sources.mjs';
+import { compareScans, stageSources } from './intake-sources.mjs';
 import { createTargetComparison } from './review-target.mjs';
 import { safePath } from './workspace.mjs';
-
-export { intakeKinds } from './intake-report.mjs';
 
 async function localReview(root, target, manifest) {
   if (!target) return;
   try {
     const info = await inspectTarget(root, target);
     const compare = createTargetComparison(info, target);
-    const items = manifest.items.map(item => ({ path: item.path, comparison: compare(item) }));
-    return { target, items, offline: true, missingLocked: missingLockedProjects(info.lock, items) };
+    const items = manifest.items.map(item => ({ path: item.path, kind: item.kind, comparison: compare(item) }));
+    return {
+      target: { ...target, mcVersions: info.lock.mc_versions, loaders: info.lock.loaders },
+      items, offline: true, missingLocked: missingLockedProjects(info.lock, items),
+      missingConfigs: missingConfigs(info, target, items),
+    };
   } catch (error) {
     return { target, error: error instanceof SyntaxError ? '请检查 pakku.json 和 pakku-lock.json 的格式' : error.message };
   }
@@ -71,6 +74,7 @@ export async function runIntake(root, directory, { world, target, signal } = {})
     const review = await localReview(root, instance, manifest);
     if (review?.error) manifest.comparisonError = review.error;
     if (review?.missingLocked) manifest.missingLocked = review.missingLocked;
+    if (review?.missingConfigs) manifest.missingConfigs = review.missingConfigs;
     manifest.summary = summarizeIntake(manifest, review);
     await fs.writeFile(path.join(next, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
     await fs.writeFile(path.join(next, 'report.md'), renderIntakeReport(manifest, review));

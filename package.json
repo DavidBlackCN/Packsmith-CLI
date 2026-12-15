@@ -1,6 +1,6 @@
 {
   "name": "@packsmith/cli",
-  "version": "3.0.0-dev.5",
+  "version": "3.0.0-dev.6",
   "repository": "github:DavidBlackCN/Packsmith-CLI",
   "description": "Minecraft 整合包采集、审查、工程维护与构建工具",
   "license": "CC0-1.0",

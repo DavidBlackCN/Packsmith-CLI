@@ -31,9 +31,21 @@ pnpm intake "D:\Minecraft\.minecraft\versions\我的整合包" --target fabric-1
 pnpm review --target fabric-1.21.1
 ```
 
-采集时先做离线对照。`.intake/current/report.md` 分开列出实机自上次采集以来的变化、实机与所选实例的差异。联网对照后，在**对照与应用 → 从实机采纳依赖**中勾选来源已核实且兼容的 Mod，核对 Pakku 实际解析的变更，再决定是否写入并构建。
+采集时先做离线对照。在编辑器中预览 `.intake/current/report.md`。首次采集展示实机现状。再次采集同一游戏目录和存档范围时，先看本轮变化和需要核对的内容，再展开分类清单。解压的资源包和光影按整包汇总。采集跳过以 `.old`、`.bak`、`.backup` 结尾的文件和目录，保留标为 `.jar.disabled` 或 `.jar.disable` 的 Mod。
+
+用 `pnpm review --target <id>` 对照所选实例，结果见 `.intake/current/targets/<id>/report.md`。联网对照后，在**对照与应用 → 从实机采纳依赖**中勾选来源已核实且兼容的 Mod，核对 Pakku 实际解析的变更，再决定是否写入并构建。
 
 要用同一批文件对照其他实例，只需换一个 `--target` 再运行 `pnpm review`。各实例的报告、审查和提案放在 `.intake/current/targets/<id>/`。**新的采集成功后会替换整个批次及其审查和提案**，需要留档时先备份 `.intake/current/`。实机目录和上次采集的文件索引仅保存在本机。
+
+### 挑选配置
+
+报告只列实例已托管的配置。Packsmith 按实际分发的游戏相对路径核对 `config/` 和 `defaultconfigs/`。两个目录下的同名文件分别管理。其余配置只保留本地索引，不在日常报告中列出或计数。
+
+打开**管理当前实例 → 配置管理**。在**已托管配置**中核对各侧正式文件与实机的差异。要加入新的配置，选**导入配置**，输入目录或文件名筛选。刚在游戏里改过设置但不清楚对应的文件时，选**近期变化的未托管配置**，查看与上次同范围采集相比新增或发生变化的文件。
+
+勾选同一分发范围的配置，核对差异和写入位置后再批准。请留意个人数据提示，避免把玩家缓存或设备指纹随包分发。菜单支持 256 KiB 以内的 UTF-8 文本配置。配置没有历史正文快照，请保持实机目录可访问。
+
+### 按功能预览
 
 维护者或 AI 助手可以在 `proposal.json` 里按功能填写 `description`（说明）、`evidence`（依据列表）和 `alternatives`（备选方案列表）。工作台和命令行都会显示这些说明，只有 `operations` 会生成实际改动。用 `pnpm --silent preview --feature plate --target fabric-1.21.1 --json` 读取预览编号和计划，再核对预览目录里的 `changes.diff`。如果只想保留脚本里的一条配方，修改该功能的合并文本并重新预览。所选功能发生变化后，旧编号无法写入。用 `pnpm apply --prepared <编号> --target <id>` 写入获批内容并构建。
 

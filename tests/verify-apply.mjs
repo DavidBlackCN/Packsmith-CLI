@@ -126,21 +126,21 @@ export async function verifyApprovedFeature(root, target, other, cli, reviewFrom
     choose(_, labels, { section }) {
       if (section === 'REVIEW MODE') return 0;
       if (section === 'REVIEW ACTION') return labels.indexOf('按文件查看与采纳配置');
-      assert.equal(section, 'CONFIG DIFF');
-      const ready = labels.findIndex(label => label.startsWith('预览已选的'));
-      if (ready >= 0) return ready;
+      if (section === 'CONFIGS') return labels.indexOf('导入配置');
+      assert.equal(section, 'CONFIG IMPORT SIDE');
+      return labels.indexOf('公共');
+    },
+    chooseMany(_, labels, { section }) {
+      assert.equal(section, 'CONFIG IMPORT');
       const index = labels.findIndex(label => label.includes(path.posix.basename(visual)));
       assert.notEqual(index, -1, '缺少配置文件 ' + visual);
-      return index;
+      return [index];
     },
     confirm(_, { section, facts }) {
-      if (section === 'CONFIG SELECTION') {
-        assert.ok(configLog.at(-1).includes('+{"enabled":true}'));
-        assert.equal(Object.fromEntries(facts).写入位置, target.path + '/' + visual);
-      } else {
-        assert.equal(section, 'APPLY');
-        assert.equal(Object.fromEntries(facts).所选配置位置, '1 项');
-      }
+      assert.equal(section, 'APPLY');
+      assert.equal(Object.fromEntries(facts).所选配置位置, '1 项');
+      assert.ok(configLog.at(-1).includes('+{"enabled":true}'));
+      assert.ok(configLog.some(line => line.includes(target.path + '/' + visual)));
       return true;
     },
   }, () => true);
@@ -154,4 +154,36 @@ export async function verifyApprovedFeature(root, target, other, cli, reviewFrom
     assert.equal(Buffer.from(archive[archived]).toString('utf8'), '{"enabled":true}\n');
   }
   console.log('无提案时，按文件采纳的配置已写入正式实例，并进入 MRPACK 和服务端 ZIP。');
+
+  // The previous intakes had no explicit target. Establish this target's own baseline.
+  const current = '.intake/current', reviewDir = current + '/targets/' + target.id;
+  const collect = () => cli('intake', path.join(root, game), '--target', target.id);
+  const beforeScan = status();
+  collect();
+  const baseline = await read(current + '/manifest.json');
+  assert.equal(baseline.source, await fs.realpath(path.join(root, game)));
+  assert.deepEqual(baseline.target, { id: target.id, path: target.path });
+  const unmanaged = 'config/other/visual.json';
+  await put(game + '/' + visual, '{"enabled":false}\n');
+  await put(game + '/' + unmanaged, '{"other":true}\n');
+  await put(game + '/' + visual + '.bak', '{"enabled":true}\n');
+  collect();
+  cli('review', '--target', target.id, '--offline');
+  const scan = await read(current + '/manifest.json');
+  assert.equal(scan.previousComparison.scanId, baseline.scanId);
+  assert.deepEqual(scan.previousComparison.changed, [visual]);
+  assert.deepEqual(scan.previousComparison.added, [unmanaged]);
+  assert.deepEqual(scan.summary.delta, { changed: 1 });
+  const review = await read(reviewDir + '/review.json');
+  assert.equal(review.items.find(i => i.path === unmanaged).comparison.mappings.length, 0);
+  const text = JSON.parse(cli('review', '--target', target.id, '--file', unmanaged));
+  assert.equal(text.instance.text, '{"other":true}\n');
+  for (const dir of [current, reviewDir]) {
+    const report = await fs.readFile(path.join(root, dir, 'report.md'), 'utf8');
+    assert.match(report, /## 本轮变化[\s\S]*修改.*config\/visual\.json.*内容不同/);
+    assert.doesNotMatch(report, /config\/other|visual\.json\.bak/);
+  }
+  assert.equal(await fs.readFile(path.join(root, target.path, visual), 'utf8'), '{"enabled":true}\n');
+  assert.deepEqual(status(), beforeScan);
+  console.log('重新采集后，两份报告只列出已托管配置的变化。同名未托管配置可按需查看，备份已忽略，实例未改动。');
 }

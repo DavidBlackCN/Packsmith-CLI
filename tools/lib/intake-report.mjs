@@ -1,17 +1,23 @@
+import { isBackupPath, personalConfigHint } from './intake-configs.mjs';
+export { compareScans } from './intake-sources.mjs';
+
 export const intakeKinds = new Map([
-  ['mod', 'Mod JAR'], ['config', '配置'], ['kubejs', 'KubeJS'], ['script', 'CraftTweaker'],
-  ['datapack', '数据包'], ['resourcepack', '资源包'], ['shaderpack', '光影'],
+  ['mod', 'Mod'], ['config', '已托管配置'], ['kubejs', 'KubeJS'], ['script', 'CraftTweaker'],
+  ['datapack', '数据包'], ['resourcepack', '资源包'], ['shaderpack', '光影'], ['shaderSettings', '光影附带文本'],
 ]);
 
-const statusLabels = new Map([
-  ['possible-replacement', '同项目的其他版本'], ['different', '内容变化'], ['mixed', '侧别之间有差异'],
-  ['unmapped', '新增候选'], ['same', '内容相同'], ['locked', '已锁定'],
-]);
+const statuses = {
+  'possible-replacement': '同项目的其他发布文件', different: '内容不同', mixed: '分发侧别有差异',
+  unmapped: '未匹配', same: '内容相同', locked: '已锁定',
+};
 const sides = { common: '公共', client: '客户端', server: '服务端' };
 const platforms = { modrinth: 'Modrinth', curseforge: 'CurseForge' };
 const projectTypes = { MOD: 'Mod', RESOURCE_PACK: '资源包', SHADER: '光影' };
+export const changeNames = {
+  added: '新增', changed: '修改', removed: '本次未见', enabled: '启用', disabled: '禁用',
+  version: '版本变化', renamed: '改名', copies: '副本变化',
+};
 
-// A project-ID match already appears as a possible replacement. Do not count it again as missing.
 export function missingLockedProjects(lock, items) {
   const matched = new Set(items.flatMap(item => item.comparison.lockMatches ?? []).map(match => match.pakkuId));
   return (lock.projects ?? []).filter(p => Object.hasOwn(projectTypes, p.type) && !matched.has(p.pakku_id))
@@ -21,213 +27,371 @@ export function missingLockedProjects(lock, items) {
     }));
 }
 
-// Only compare paths within the same scan scope. A missed path is not a deletion instruction.
-export function compareScans(manifest, previous) {
-  if (!previous) return { status: 'first' };
-  if (previous.source !== manifest.source) return { status: 'source-changed' };
-  if (previous.world !== manifest.world) return { status: 'world-changed' };
-  const prior = new Map(previous.items.map(item => [item.path, item.sha256]));
-  const added = [], changed = [];
-  let unchanged = 0;
-  for (const item of manifest.items) {
-    if (!prior.has(item.path)) added.push(item.path);
-    else if (prior.get(item.path) !== item.sha256) changed.push(item.path);
-    else unchanged++;
-    prior.delete(item.path);
-  }
-  return { status: 'compared', scanId: previous.scanId, added, changed, removed: [...prior.keys()], unchanged };
-}
-
-// Treat untrusted filenames, JAR declarations and platform labels as a single Markdown code span.
+// Escape table separators even inside code spans. Keep filenames copyable, including leading spaces.
 function literal(value) {
-  const raw = String(value);
-  const text = (raw.length > 240 ? raw.slice(0, 239) + '…' : raw).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ');
-  const runs = text.match(/`+/g) ?? [];
-  const fence = '`'.repeat(1 + runs.reduce((n, run) => Math.max(n, run.length), 0));
-  return fence + ' ' + text + ' ' + fence;
+  const text = String(value).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replaceAll('|', '\\|');
+  const fence = '\x60'.repeat(1 + (text.match(/\x60+/g) ?? []).reduce((n, run) => Math.max(n, run.length), 0));
+  const pad = /^\x60|\x60$|^ .* $/.test(text) ? ' ' : '';
+  return fence + pad + text + pad + fence;
 }
 
-// Mod IDs and display names are declarations, not project identifiers. One JAR may declare many mods.
-function groupKey(item, evidence) {
-  if (item.kind === 'mod') {
-    const locked = evidence?.comparison?.lockMatches?.[0]?.pakkuId;
-    if (locked) return 'locked/' + locked;
-    for (const [platform, result] of Object.entries(evidence?.platforms ?? {})) {
-      if (result.status === 'exact') return platform + '/' + result.release.projectId;
-    }
-    return 'jar/' + item.sha256;
+function packPath(path) {
+  return path.match(/^(?:saves\/[^/]+\/)?(?:resourcepacks|shaderpacks|datapacks)\/[^/]+/)?.[0];
+}
+
+function issueText(reason) {
+  // A system error often includes the absolute source path and account name.
+  const code = /(?:^|：)(E[A-Z0-9_]+): /.exec(reason)?.[1];
+  if (reason.includes('禁止符号链接/junction: ')) return '已跳过符号链接或目录联接';
+  return code ? literal(code) + '，请检查文件路径和访问权限' : literal(reason);
+}
+
+function isConfig(path) {
+  return /^(?:config|defaultconfigs)(?:\/|$)/i.test(path);
+}
+
+function history(groups, manifest, missing) {
+  const diff = manifest.previousComparison;
+  if (diff?.status !== 'compared') return [];
+  const added = new Set(diff.added), changed = new Set(diff.changed);
+  const transitions = new Map(diff.transitions?.map(t => [t.path, t]));
+  const paired = new Set([...transitions.values()].flatMap(t => t.removedCopies ?? [t.before]));
+  const tracked = new Set(missing.map(item => item.path.toLowerCase()));
+  const removed = Map.groupBy(diff.removed.filter(path => !paired.has(path) && !isBackupPath(path) &&
+    (!isConfig(path) || tracked.has(path.toLowerCase()))), path => packPath(path) ?? path);
+  const rows = [];
+  for (const group of groups) {
+    const { path, files } = group;
+    const previous = removed.get(path);
+    if (previous) removed.delete(path);
+    const edited = files.filter(f => added.has(f.path) || changed.has(f.path));
+    const transition = files.map(f => transitions.get(f.path)).find(Boolean);
+    if (!edited.length && !previous && !transition) continue;
+    const fresh = !previous && files.every(f => added.has(f.path));
+    const action = transition?.action ?? (fresh ? 'added' : 'changed');
+    rows.push({ action, path, group, transition, edited, previous });
   }
-  return item.path.match(/^(?:saves\/[^/]+\/)?(?:resourcepacks|shaderpacks|datapacks)\/[^/]+/)?.[0];
+  for (const [path, previous] of removed) rows.push({ action: 'removed', path, previous });
+  return rows;
 }
 
 function analyze(manifest, review) {
   const evidence = new Map(review?.items?.map(entry => [entry.path, entry]));
-  const projects = new Set(), unresolved = new Map();
-  const disabled = [], duplicates = [];
-  const statuses = Object.fromEntries([...statusLabels.keys()].map(key => [key, 0]));
+  const missing = review?.missingConfigs ?? [];
+  const managed = new Set(missing.map(item => item.path.toLowerCase()));
+  const byKey = new Map(), disabled = [], duplicates = [];
+  const pathCounts = Object.fromEntries(Object.keys(statuses).map(key => [key, 0]));
   for (const item of manifest.items) {
+    if (isBackupPath(item.path)) continue;
     const entry = evidence.get(item.path);
-    const key = groupKey(item, entry);
-    if (key) projects.add(key);
-    const state = entry?.comparison?.status;
-    if (Object.hasOwn(statuses, state)) statuses[state]++;
-    if (item.duplicateOf) duplicates.push(item);
-    if (item.enabled === false) disabled.push(item);
-    else if (item.kind === 'mod' && !['locked', 'same'].includes(state) &&
-      !Object.values(entry?.platforms ?? {}).some(match => match.status === 'exact')) {
-      if (!unresolved.has(item.sha256)) unresolved.set(item.sha256, item);
+    const comparison = entry?.comparison;
+    if (item.kind === 'config') {
+      if (!comparison?.mappings?.length) continue;
+      managed.add(item.path.toLowerCase());
     }
+    if (Object.hasOwn(pathCounts, comparison?.status)) pathCounts[comparison.status]++;
+    if (item.enabled === false) disabled.push(item);
+    const kind = /^shaderpacks\/[^/]+\.txt$/i.test(item.path) ? 'shaderSettings' : item.kind;
+    const pack = packPath(item.path);
+    const key = kind === 'mod' ? 'jar/' + item.sha256 : pack ?? item.path;
+    if (!byKey.has(key)) byKey.set(key, { kind, path: pack ?? item.path, files: [], entries: [] });
+    const group = byKey.get(key);
+    group.files.push(item);
+    if (entry) group.entries.push(entry);
   }
+  const groups = [...byKey.values()];
+  const counts = {}, comparison = {};
+  let unresolved = 0, activeMods = 0;
+  for (const group of groups) {
+    const { kind, files, entries } = group;
+    const states = new Set(entries.map(e => e.comparison.status));
+    group.status = states.size > 1 ? 'partial' : states.values().next().value;
+    if (group.status) comparison[group.status] = (comparison[group.status] ?? 0) + 1;
+    counts[kind] = (counts[kind] ?? 0) + 1;
+    if (kind !== 'mod') continue;
+    const enabled = files.filter(item => item.enabled !== false);
+    if (enabled.length) activeMods++;
+    if (enabled.length > 1) duplicates.push(enabled);
+    if (enabled.length && !['locked', 'same'].includes(group.status) &&
+        !entries.some(e => Object.values(e.platforms ?? {}).some(m => m.status === 'exact'))) unresolved++;
+  }
+  const changes = history(groups, manifest, missing);
+  const delta = {};
+  for (const { action } of changes) delta[action] = (delta[action] ?? 0) + 1;
   const conflicts = review?.conflicts ?? [];
-  const issues = [...(manifest.issues ?? []), ...(review?.issues ?? [])];
-  const summary = { projects: projects.size, duplicates: duplicates.length, disabled: disabled.length,
-    unresolved: unresolved.size, conflicts: conflicts.length, issues: issues.length,
-    missingLocked: review?.missingLocked?.length ?? 0, statuses };
-  return { summary, evidence, disabled, duplicates, unresolved: [...unresolved.values()], conflicts, issues };
+  const issues = [...(manifest.issues ?? []), ...(review?.issues ?? [])].filter(i => {
+    if (isBackupPath(i.path)) return false;
+    if (!isConfig(i.path)) return true;
+    const path = i.path.toLowerCase();
+    return managed.has(path) || [...managed].some(file => file.startsWith(path + '/'));
+  });
+  const projects = groups.filter(g => ['mod', 'resourcepack', 'shaderpack', 'datapack'].includes(g.kind)).length;
+  const summary = {
+    projects, counts, activeMods, comparison, delta, duplicates: duplicates.reduce((sum, files) => sum + files.length - 1, 0),
+    disabled: disabled.length, unresolved, conflicts: conflicts.length, issues: issues.length,
+    missingLocked: review?.missingLocked?.length ?? 0, missingConfigs: missing.length, statuses: pathCounts,
+  };
+  return { summary, groups, changes, duplicates, conflicts, issues, missing };
 }
 
 export function summarizeIntake(manifest, review) {
   return analyze(manifest, review).summary;
 }
 
-function examples(lines, label, rows, describe, limit = 5, unit = '项') {
-  if (!rows.length) return;
-  lines.push('', '**' + label + ' · ' + rows.length + ' ' + unit + '**', '');
-  for (const item of rows.slice(0, limit)) lines.push('- ' + describe(item));
-  if (rows.length > limit) lines.push('- 另有 ' + (rows.length - limit) + ' ' + unit + '，详见结构化记录。');
+function table(lines, headers, rows) {
+  const row = cells => '| ' + cells.join(' | ') + ' |';
+  lines.push('', row(headers), row(headers.map(() => '---')), ...rows.map(row));
+}
+
+function fold(lines, title, body) {
+  if (!body.length) return;
+  lines.push('', '<details>', '<summary>' + title + '</summary>');
+  if (body[0] !== '') lines.push('');
+  lines.push(...body, '', '</details>');
 }
 
 function declarations(item) {
   const mods = item.jar?.mods ?? [];
-  const labels = mods.slice(0, 4).map(mod =>
-    literal([mod.name !== mod.id && mod.name, mod.id, mod.version].filter(Boolean).join(' ')));
-  return labels.length ? ' · ' + labels.join('、') + (mods.length > 4 ? ' 等 ' + mods.length + ' 项声明' : '') : '';
+  const labels = mods.map(mod => [mod.name !== mod.id && mod.name, mod.id, mod.version].filter(Boolean).join(' '));
+  return [...new Set(labels)].map(literal).join('、') || '未读到 Mod 声明';
 }
 
-function priority(lines, data) {
-  const { conflicts, duplicates, disabled, unresolved, issues, evidence } = data;
-  lines.push('', '## 优先核对');
-  if (!conflicts.length && !duplicates.length && !disabled.length && !unresolved.length && !issues.length) {
-    lines.push('', '没有需要优先核对的项目。');
-    return;
-  }
-  examples(lines, '同 Mod ID、同版本但内容不同', conflicts, group =>
-    literal(group.id + ' ' + group.version) + ' · ' + group.files.slice(0, 4).map(file => literal(file.path)).join('、'));
-  duplicates.sort((a, b) => Number(b.kind === 'mod') - Number(a.kind === 'mod'));
-  examples(lines, '重复内容', duplicates, item => literal(item.path) + ' 与 ' + literal(item.duplicateOf) + ' 内容相同');
-  examples(lines, '已禁用', disabled, item => literal(item.path) + declarations(item));
-  examples(lines, 'Mod 来源待查', unresolved, item => {
-    const matches = evidence.get(item.path)?.platforms ?? {};
-    const results = { error: '查询失败', 'no-match': '无匹配', unverified: '证据不足', 'not-queried': '未查询' };
-    const sources = Object.entries(matches).map(([p, m]) => platforms[p] + ' ' + results[m.status]);
-    return literal(item.path) + declarations(item) + (sources.length ? ' · ' + sources.join('、') : '');
-  });
-  examples(lines, '采集与对照提示', issues, issue => literal(issue.path) + ' · ' + literal(issue.reason));
+function displayPath(path) {
+  const spaces = path.match(/^mods\/( +)/)?.[1].length;
+  return literal(path) + (spaces ? '（文件名开头有 ' + spaces + ' 个空格）' : '');
 }
 
-function history(lines, diff) {
-  lines.push('', '## 与上次实机采集相比', '');
-  if (diff?.status !== 'compared') {
-    const reason = diff?.status === 'source-changed' ? '已更换实机目录' :
-      diff?.status === 'world-changed' ? '存档采集范围已改变' : '首次采集或未保存上次清单';
-    lines.push(reason + '，没有可比较的上次记录。');
-    return;
-  }
-  lines.push('新增 ' + diff.added.length + ' · 修改 ' + diff.changed.length + ' · 本次未见 ' + diff.removed.length +
-    ' · 未变化 ' + diff.unchanged + '。');
-  for (const [label, paths] of [['新增', diff.added], ['修改', diff.changed], ['本次未见', diff.removed]]) {
-    if (paths.length) lines.push('- ' + label + '  ' + paths.slice(0, 5).map(literal).join('、') +
-      (paths.length > 5 ? ' 等 ' + paths.length + ' 份文件' : ''));
-  }
+function title(group) {
+  if (group.kind === 'mod') return declarations(group.files[0]);
+  const directory = group.files[0].path !== group.path;
+  return literal(group.path + (directory ? '/' : '')) + (directory ? '（' + group.files.length + ' 个文件）' : '');
 }
 
-function describeChange(entry, item) {
-  const { comparison, platforms: matches } = entry;
-  const parts = [literal(item.path) + declarations(item) + (item.enabled === false ? '（已禁用）' : '')];
-  for (const [platform, match] of Object.entries(matches ?? {})) {
-    if (match.status !== 'exact') continue;
+function state(group) {
+  if (!group) return '本次未检出';
+  const status = group.status === 'partial' ? '包内文件状态不一' : statuses[group.status];
+  const disabled = group.files.every(i => i.enabled === false);
+  if (disabled) return group.status === 'locked' ? '实机已禁用，实例仍锁定' : '实机已禁用';
+  return status ?? '未对照';
+}
+
+function platformInfo(entry) {
+  const data = [];
+  for (const [platform, match] of Object.entries(entry?.platforms ?? {})) {
+    const name = platforms[platform];
+    if (match.status !== 'exact') {
+      const label = { error: '查询失败', 'no-match': '无匹配', unverified: '证据不足', 'not-queried': '未查询' };
+      if (match.status !== 'not-queried') data.push(name + ' ' + label[match.status]);
+      continue;
+    }
     const { projectId, fileId, versionId } = match.release;
     const mismatch = Object.values(match.compatibility ?? {}).includes('mismatch');
-    parts.push(platforms[platform] + ' ' + literal(projectId + '/' + (versionId ?? fileId)) +
-      (mismatch ? '（与实例不兼容）' : ''));
+    data.push(name + ' ' + literal(projectId + '/' + (versionId ?? fileId)) + (mismatch ? '（与实例不兼容）' : ''));
   }
-  for (const previous of comparison.lockMatches ?? []) {
-    if (previous.matchedBy === 'project-id' && previous.fileName) parts.push('原版本 ' + literal(previous.fileName));
+  for (const previous of entry?.comparison.lockMatches ?? []) {
+    if (previous.matchedBy === 'project-id' && previous.fileName) data.push('实例文件 ' + literal(previous.fileName));
   }
-  const mappings = comparison.mappings ?? [];
-  for (const location of mappings.length ? mappings : comparison.recommendations ?? []) {
-    if (!location.projectPath) continue;
-    const label = location.side ? sides[location.side] : '依赖';
-    const state = location.state === 'same' ? '（相同）' : location.state === 'different' ? '（不同）' : '';
-    parts.push((mappings.length ? '' : '建议') + label + ' ' + literal(location.projectPath) + state);
-  }
-  return parts.join(' · ');
+  return data.join('、');
 }
 
-function targetComparison(lines, manifest, review, { evidence, summary: { statuses } }) {
-  lines.push('', '## 与当前实例相比', '');
-  if (!review) {
-    lines.push('尚未选择实例。运行 `pnpm review --target <id>` 对照本次采集。');
-    return;
+function mappingDetails(entry) {
+  return (entry?.comparison.mappings ?? []).map(m => sides[m.side] + ' ' + literal(m.projectPath) +
+    (m.state === 'same' ? '（相同）' : '（不同）')).join('<br>');
+}
+
+function differenceDetails(group, full = false) {
+  if (group.kind === 'mod') return platformInfo(group.entries[0]);
+  if (group.path === group.files[0].path) return mappingDetails(group.entries[0]);
+  const states = Map.groupBy(group.entries, e => e.comparison.status);
+  const counts = [...states].map(([status, entries]) => statuses[status] + ' ' + entries.length + ' 个').join('、');
+  const differences = group.entries.filter(e => !['same', 'locked'].includes(e.comparison.status));
+  if (!full && differences.length > 3) return counts + '。展开下方' + intakeKinds.get(group.kind) + '清单查看路径。';
+  return [counts, ...differences.map(e => mappingDetails(e) || literal(e.path) + '（未匹配）')].join('<br>');
+}
+
+function fullRow(group) {
+  const { files, entries, kind } = group;
+  const entry = entries[0];
+  if (kind === 'mod') {
+    const names = files.map(i => displayPath(i.path) + (i.enabled === false ? '（已禁用）' : ''));
+    const info = [...new Set(entries.map(platformInfo).filter(Boolean))];
+    const side = [...new Set(files[0].jar?.mods?.map(mod => mod.side).filter(Boolean))];
+    const label = side.length === 1 ? { client: '仅客户端', server: '仅服务端', both: '未限制' }[side[0]] : '';
+    return [title(group), names.join('<br>'), label || '未声明', [state(group), ...info].join('<br>')];
   }
-  const instance = literal(review.target.id);
-  if (review.error) {
-    lines.push('无法对照实例 ' + instance + '。' + literal(review.error));
-    return;
+  const details = group.path === files[0].path ? mappingDetails(entry) :
+    ['partial', 'different', 'mixed'].includes(group.status) ? differenceDetails(group, true) : '';
+  return [title(group), [state(group), details].filter(Boolean).join('<br>')];
+}
+
+function inventory(lines, groups) {
+  if (!groups.length) return;
+  lines.push('', '## 完整清单');
+  if (groups.some(g => g.kind === 'mod')) {
+    lines.push('', 'Mod 版本和运行端来自 JAR 声明。启用状态按文件名判断。');
   }
-  lines.push('实例 ' + instance + ' · ' + (review.offline ? '离线' : '联网') + '对照，按本次采集的路径统计。', '',
-    [...statusLabels].map(([status, label]) => label + ' ' + statuses[status]).join(' · '));
-  const diff = manifest.previousComparison;
-  const recent = new Set([...(diff?.added ?? []), ...(diff?.changed ?? [])]);
-  for (const [status, label] of statusLabels) {
-    if (!statuses[status] || status === 'locked' || status === 'same') continue;
-    const items = manifest.items.filter(item => evidence.get(item.path)?.comparison.status === status);
-    // Keep a large config tree from hiding a new Mod or an unpacked resource pack.
-    items.sort((a, b) => Number(recent.has(b.path)) - Number(recent.has(a.path)));
-    const groups = Map.groupBy(items, item => groupKey(item, evidence.get(item.path)) ?? item.path);
-    const byKind = Map.groupBy(groups.values(), group => group[0].kind);
-    const limit = Math.max(2, Math.floor(12 / byKind.size));
-    lines.push('', '**' + label + ' · ' + groups.size + ' 组**', '');
-    for (const [kind, name] of intakeKinds) {
-      const projects = byKind.get(kind);
-      if (!projects) continue;
-      lines.push('- ' + name + ' · ' + projects.length + ' 组');
-      for (const group of projects.slice(0, limit)) {
-        const first = group[0];
-        const count = group.length > 1 ? '共 ' + group.length + ' 份文件，例如 ' : '';
-        lines.push('  - ' + count + describeChange(evidence.get(first.path), first));
-      }
-      if (projects.length > limit) lines.push('  - 另有 ' + (projects.length - limit) + ' 组，详见结构化记录。');
+  const categories = Map.groupBy(groups, g => g.kind);
+  for (const [kind, label] of intakeKinds) {
+    const selected = categories.get(kind);
+    if (!selected) continue;
+    const details = [];
+    const headers = kind === 'mod' ? ['Mod 声明', '实机文件', '运行端', '实例对照'] : ['游戏路径', '实例对照'];
+    table(details, headers, selected.map(fullRow));
+    fold(lines, label + ' · ' + selected.length, details);
+  }
+}
+
+function recent(lines, changes) {
+  lines.push('', '## 本轮变化');
+  if (!changes.length) return lines.push('', '与上次采集相比，没有需要处理的新变化。');
+  const rows = changes.map(({ action, path, group, transition, edited, previous }) => {
+    const detail = [];
+    if (transition?.from) detail.push(literal(transition.from) + ' → ' + literal(transition.to));
+    if (transition?.before && transition.before !== path) detail.push('原文件 ' + displayPath(transition.before));
+    if (transition?.removedCopies) {
+      for (const removed of transition.removedCopies) detail.push('不再检出 ' + displayPath(removed));
+      for (const f of group.files) detail.push((f.enabled === false ? '当前禁用 ' : '当前启用 ') + displayPath(f.path));
+    } else if (group?.kind === 'mod') detail.push(...edited.map(i => displayPath(i.path)));
+    if (group && group.files[0].path !== path && action === 'changed') {
+      if (edited.length) detail.push('新增或修改 ' + edited.length + ' 个文件');
+      if (previous?.length) detail.push('未再检出 ' + previous.length + ' 个文件');
+    }
+    const name = group ? title(group) : literal(path);
+    const sidesChanged = group?.entries[0]?.comparison.mappings?.map(m => sides[m.side] +
+      (m.state === 'same' ? '内容相同' : '内容不同')) ?? [];
+    return [changeNames[action], [name, ...detail].join('<br>'),
+      group?.kind === 'config' && sidesChanged.length ? sidesChanged.join('、') : state(group)];
+  });
+  table(lines, ['变化', '内容', '与当前实例相比'], rows);
+}
+
+function attention(lines, data, review) {
+  const notes = [], secondary = [];
+  const loaders = review?.target.loaders ?? {};
+  const files = new Map(data.groups.filter(g => g.kind === 'mod').flatMap(g => g.files.map(i => [i.path, i])));
+  for (const conflict of data.conflicts) {
+    notes.push('**同 Mod ID、同版本但内容不同** · ' + literal(conflict.id + ' ' + conflict.version) +
+      ' · ' + conflict.files.map(f => displayPath(f.path)).join('、'));
+  }
+  for (const copies of data.duplicates) {
+    notes.push('**重复 JAR** · ' + copies.map(i => displayPath(i.path)).join('、') + ' 内容相同，整理依赖时只计一次。');
+  }
+  for (const issue of data.issues) {
+    const item = files.get(issue.path);
+    const label = displayPath(issue.path) + ' · ' + issueText(issue.reason);
+    if (item?.jar?.mods.some(m => Object.hasOwn(loaders, m.loader))) {
+      secondary.push('- ' + label + '。已读到当前加载器的声明。');
+    } else notes.push((item ? '**核对 Mod 声明** · ' : '') + label);
+  }
+  for (const group of data.groups) {
+    if (group.kind === 'config') {
+      const hint = personalConfigHint(group.path);
+      if (hint) notes.push('**核对分发范围** · ' + literal(group.path) + ' · ' + hint);
+    }
+    if (group.kind !== 'mod') continue;
+    const entry = group.entries[0];
+    const matches = Object.values(entry?.platforms ?? {});
+    if (matches.some(m => Object.values(m.compatibility ?? {}).includes('mismatch'))) {
+      notes.push('**发布文件不兼容** · ' + title(group) + ' · ' + platformInfo(entry));
+    }
+    if (group.files.every(f => f.enabled === false) && group.status === 'locked') {
+      notes.push('**实机已禁用，实例仍锁定** · ' + title(group));
     }
   }
-  if (review.missingLocked?.length) {
-    const scope = { SERVER: '仅服务端', CLIENT: '仅客户端', BOTH: '两端' };
-    examples(lines, '实例已锁定但本次实机未检出', review.missingLocked, project =>
-      projectTypes[project.type] + ' ' + literal(project.name) + ' · ' + (scope[project.side] ?? '侧别待查') +
-      (project.files.length ? ' · ' + project.files.map(literal).join('、') : ''), 12);
-    lines.push('', '实机可能未安装服务端内容，也可能使用了其他版本。请核对用途后再决定是否移除。');
+  if (notes.length || secondary.length) lines.push('', '## 需要关注');
+  if (notes.length) lines.push('', ...notes.map(n => '- ' + n));
+  fold(lines, '其他加载器或附加声明的读取提示 · ' + secondary.length, secondary);
+}
+
+function compareTarget(lines, data, review, compared) {
+  if (!review) return lines.push('', '尚未选择实例。运行 `pnpm review --target <id>` 对照本次采集。');
+  if (review.error) return lines.push('', '无法对照实例 ' + literal(review.target.id) + '。' + issueText(review.error));
+  const differences = [];
+  const recent = new Set(data.changes.map(row => row.group));
+  const missing = review.missingLocked ?? [];
+  const scope = { SERVER: '仅服务端', CLIENT: '仅客户端', BOTH: '两端' };
+  for (const p of missing) {
+    differences.push([projectTypes[p.type] + ' ' + literal(p.name), '实例已锁定但本次实机未检出',
+      (scope[p.side] ?? '侧别待查') + ' · ' + p.files.map(literal).join('、')]);
   }
+  for (const item of data.missing) {
+    differences.push([literal(item.path), '已托管配置，实机未检出',
+      item.mappings.map(m => sides[m.side] + ' ' + literal(m.projectPath)).join('<br>')]);
+  }
+  for (const g of data.groups) {
+    if (!['different', 'mixed', 'possible-replacement', 'partial'].includes(g.status)) continue;
+    if (compared && recent.has(g)) continue;
+    differences.push([title(g), state(g), differenceDetails(g)]);
+  }
+  const totals = comparisonCounts(data.summary);
+  if (differences.length || totals.length) {
+    lines.push('', '## 与当前实例相比');
+    if (totals.length) lines.push('', totals.join(' · ') +
+      (data.summary.comparison.unmapped ? '。未匹配表示实例中没有对应的文件或锁定记录。' : ''));
+  }
+  if (differences.length) {
+    const body = [];
+    table(body, ['项目', '差异', '实例文件与分发范围'], differences);
+    if (compared || differences.length > 10) fold(lines, '实例中需要核对的项目 · ' + differences.length, body);
+    else lines.push(...body);
+    if (missing.length || data.missing.length) lines.push('', '实机未检出时先保留实例里的文件。实机可能缺少服务端内容或使用了其他版本。');
+  }
+  if (data.summary.unresolved && review.offline) {
+    lines.push('', '本次未联网。需要核对 Mod 来源时，运行 ' + literal('pnpm review --target ' + review.target.id) + '。',
+      '联网报告会写入 ' + literal('.intake/current/targets/' + review.target.id + '/report.md') + '。');
+  }
+}
+
+function localTime(value) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return literal(value);
+  return date.toLocaleString('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', timeZoneName: 'shortOffset' });
 }
 
 export function renderIntakeReport(manifest, review) {
   const data = analyze(manifest, review);
-  const { items, world, scannedAt, stats, previousComparison } = manifest;
-  const counts = Map.groupBy(items, item => item.kind);
-  const lines = ['# 实机采集报告' + (review ? ' · ' + literal(review.target.id) : ''), '',
-    literal(scannedAt) + ' · ' + items.length + ' 条路径 · ' + data.summary.projects + ' 个 Mod 或资源项目' +
-      (world === undefined ? '' : ' · 存档 ' + literal(world)), '',
-    [...intakeKinds].filter(([kind]) => counts.has(kind)).map(([kind, label]) =>
-      label + ' ' + counts.get(kind).length).join(' · ') || '没有采集到候选文件。'];
-  priority(lines, data);
-  if (data.summary.unresolved && review?.offline) {
-    lines.push('', '运行 ' + literal('pnpm review --target ' + review.target.id) + ' 可联网查询 Mod 来源。');
+  const target = review?.target;
+  const title = review?.reviewedAt ? '实例对照报告' : '实机采集报告';
+  const lines = ['# ' + title + (target ? ' · ' + literal(target.id) : '')];
+  const facts = [];
+  if (target?.mcVersions) facts.push('Minecraft ' + target.mcVersions.map(literal).join('、'));
+  for (const [name, version] of Object.entries(target?.loaders ?? {})) facts.push(literal(name + ' ' + version));
+  if (manifest.world !== undefined) facts.push('存档 ' + literal(manifest.world));
+  facts.push('采集于 ' + localTime(manifest.scannedAt));
+  if (review?.reviewedAt) facts.push('对照于 ' + localTime(review.reviewedAt));
+  if (review && !review.error) facts.push(review.offline ? '离线对照' : '联网对照');
+  lines.push('', facts.join(' · '));
+  const comparison = manifest.previousComparison?.status ?? 'first';
+  if (manifest.target && target && manifest.target.id !== target.id) {
+    lines.push('', '这批实机文件采集于 ' + literal(manifest.target.id) + '，本轮变化沿用它的采集历史。');
   }
-  history(lines, previousComparison);
-  targetComparison(lines, manifest, review, data);
-  lines.push('', '## 结构化记录', '',
-    '完整路径、哈希、声明和上次采集差异见 `.intake/current/manifest.json`。');
-  if (review?.reviewedAt) lines.push('实例映射、平台文件和冲突见同目录的 `review.json`。');
-  if (stats) lines.push('', '读取 ' + Number(stats.bytesRead) + ' 字节 · ' + Number(stats.snapshots) +
-    ' 份文本快照 · ' + Number(stats.elapsedMs) + ' ms');
+  if (comparison !== 'compared') {
+    const reason = { first: '首次采集', 'source-changed': '已更换实机目录', 'world-changed': '存档采集范围已变化' };
+    lines.push('', '**' + reason[comparison] + '**，本次记录实机现状，暂无可比较的上次记录。');
+  }
+  const counts = inventoryCounts(data.summary);
+  if (counts.length) lines.push('', counts.join(' · '));
+  if (!counts.length && !data.missing.length) lines.push('', '本次没有可列出的项目。');
+  if (comparison === 'compared') recent(lines, data.changes);
+  attention(lines, data, review);
+  compareTarget(lines, data, review, comparison === 'compared');
+  inventory(lines, data.groups);
   return lines.join('\n') + '\n';
+}
+
+export function comparisonCounts(summary) {
+  return Object.entries({ ...statuses, partial: '包内状态不一' })
+    .filter(([key]) => summary.comparison[key]).map(([key, label]) => label + ' ' + summary.comparison[key] + ' 项');
+}
+
+export function inventoryCounts(summary) {
+  const labels = [];
+  for (const [key, name] of intakeKinds) {
+    if (key === 'mod') {
+      if (summary.activeMods) labels.push('启用 Mod ' + summary.activeMods + '（按内容去重）');
+      if (summary.disabled) labels.push('已禁用 ' + summary.disabled);
+    } else if (summary.counts[key]) labels.push(name + ' ' + summary.counts[key]);
+  }
+  return labels;
 }

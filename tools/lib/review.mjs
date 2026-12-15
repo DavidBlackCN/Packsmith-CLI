@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { inspectTarget } from './check.mjs';
+import { isBackupPath, missingConfigs } from './intake-configs.mjs';
 import { inspectJar } from './intake-jar.mjs';
 import { enrichJarFingerprints } from './intake-scan.mjs';
 import { missingLockedProjects, renderIntakeReport, summarizeIntake } from './intake-report.mjs';
@@ -198,6 +199,8 @@ async function publish(root, manifest, review) {
 
 export async function reviewIntake(root, target, { offline = false, curseforgeKey = process.env.CURSEFORGE_API_KEY, fetchImpl = fetch } = {}) {
   const manifest = await readInstanceManifest(root);
+  // Older scans included backup archives. Leave the stored scan intact.
+  manifest.items = manifest.items.filter(item => !isBackupPath(item.path));
   const info = await inspectTarget(root, target);
   const compare = createTargetComparison(info, target);
   const issues = [];
@@ -218,6 +221,7 @@ export async function reviewIntake(root, target, { offline = false, curseforgeKe
     items, conflicts, issues,
   };
   review.missingLocked = missingLockedProjects(info.lock, items);
+  review.missingConfigs = missingConfigs(info, target, items);
   review.summary = summarizeIntake(manifest, review);
   await publish(root, manifest, review);
   return review;

@@ -10,7 +10,7 @@ export const homeActions = [
   { label: '检查与构建', detail: '检查实例，导出整合包或查看最近的产物', keywords: 'check build' },
   { label: '提交改动', detail: '使用 czg 提交 Git 暂存区的改动', keywords: 'git commit' },
   { label: '管理工程', detail: '新建、导入或迁移实例，管理多实例依赖', keywords: 'target mrpack migrate 切换 登记 默认 停止维护 批量' },
-  { label: '管理当前实例', detail: '添加、更新或移除 Mod、资源包和光影', keywords: 'mod add update remove shader resourcepack 依赖' },
+  { label: '管理当前实例', detail: '管理 Mod、资源包、光影和配置', keywords: 'mod add update remove shader resourcepack 依赖 config 导入配置' },
 ];
 
 // Read only the local index, package metadata and the last intake manifest.
@@ -19,7 +19,7 @@ export async function homeState(root, workspace, target) {
   const json = async file => readJson(await safePath(root, file));
   const pending = target ? '读取失败' : '待选择';
   let mods = pending, packs = pending, shaders = pending, game = pending, loader = pending, name = pending;
-  let source = '尚未采集', count = source, jars = source, configs = source;
+  let source = '尚未采集', count = source, jars = source;
   let hasIntake = false;
   let staged = '未读取';
   if (target) {
@@ -45,10 +45,9 @@ export async function homeState(root, workspace, target) {
     source = manifest.source;
     count = manifest.items.length + ' 个文件';
     jars = manifest.items.filter(i => i.kind === 'mod').length + ' 个文件';
-    configs = manifest.items.filter(i => i.kind === 'config').length + ' 份';
     hasIntake = true;
   } catch (error) {
-    if (error.code !== 'ENOENT') source = count = jars = configs = '读取失败';
+    if (error.code !== 'ENOENT') source = count = jars = '读取失败';
   }
   try {
     const result = await run('git', ['diff', '--cached', '--name-only', '-z', '--'], { cwd: root, capture: true });
@@ -58,7 +57,7 @@ export async function homeState(root, workspace, target) {
   const locked = ['实例 Mod', mods];
   const sourceMods = ['实机 Mod', jars];
   const destination = ['实例目录', target?.path ?? pending];
-  let intakeFacts = hasIntake ? [['上次采集', count], sourceMods, ['实机配置', configs], ['实机目录', source]] :
+  let intakeFacts = hasIntake ? [['上次采集', count], sourceMods, ['实机目录', source]] :
     [['上次采集', count], ['实机目录', '共享或版本隔离'], ['存档数据包', '按需选择'], ['写入位置', '.intake/current/']];
   if (target && hasIntake) {
     try {
@@ -75,7 +74,7 @@ export async function homeState(root, workspace, target) {
     summary: { game, loader, name },
     facts: [
       intakeFacts,
-      hasIntake ? [sourceMods, locked, ['实机配置', configs], ['采集清单', count], ['采集来源', source]] :
+      hasIntake ? [sourceMods, locked, ['采集清单', count], ['采集来源', source]] :
         [['采集清单', count], locked, destination, ['下一步', '先从实机采集']],
       [['整合包', name], ['Minecraft', game], ['加载器', loader], ['产物', artifacts]],
       [['已暂存', staged], ['提交范围', '仅暂存区'], ['提交助手', 'czg'], ['推送', '手动']],

@@ -4,7 +4,7 @@ import test from 'node:test';
 import {
   approvalFacts, printBootstrap, printBuild, printCheck, printIntake, printReview, printSelection, printTargets,
 } from '../tools/lib/command-output.mjs';
-import { intakeKinds } from '../tools/lib/intake.mjs';
+import { summarizeIntake } from '../tools/lib/intake-report.mjs';
 
 const target = { id: 'fabric', path: 'packs/fabric', artifacts: ['modrinth', 'serverpack'] };
 
@@ -47,14 +47,17 @@ test('每个平台分别按路径计数，缺证据、失败、未查询和锁�
   assert.match(result, /\.intake\/current\/review\.json/);
 });
 
-test('Intake 按已记录路径分类，与哈希、内容重复、已保存快照分别计数', () => {
+test('Intake 仅显示日常项目和本轮变化，不将未托管配置、内部重复和扫描统计写到终端', () => {
   const manifest = {
-    source: '/tmp/game', items: [{ kind: 'script' }, { kind: 'config' }, { kind: 'config' }], issues: [{}],
+    source: '/tmp/game', items: [{ kind: 'script', path: 'scripts/recipe.zs' }, { kind: 'config', path: 'config/private.cfg' }],
+    issues: [{ path: 'mods/read.jar', reason: '无法解析' }],
+    previousComparison: { status: 'compared', added: ['config/private.cfg'], changed: ['scripts/recipe.zs'], removed: [] },
     stats: { filesHashed: 4, duplicates: 1, snapshots: 2, bytesRead: 8192, elapsedMs: 7 },
   };
-  const result = render(write => printIntake(manifest, intakeKinds, write));
-  for (const value of ['候选路径：3', '配置  2', 'CraftTweaker  1', '完成哈希计算：4', '重复内容：1', '已保存文本快照：2',
-    '8192 字节', '7 ms', '1 条问题', '.intake/current/report.md', '.intake/current/manifest.json']) assert.ok(result.includes(value), value);
+  manifest.summary = summarizeIntake(manifest);
+  const result = render(write => printIntake(manifest, write));
+  for (const value of ['本轮变化', '修改 1', 'CraftTweaker 1', '1 条提示', '.intake/current/report.md']) assert.ok(result.includes(value), value);
+  assert.doesNotMatch(result, /配置|新增|重复|哈希|字节|ms|manifest\.json/);
 });
 
 test('Preview 与 Apply 使用同一完整编号，区分所选变更、实际写入、幂等以及零变更', () => {

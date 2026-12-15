@@ -6,16 +6,7 @@ import { reviewDirectory } from './lib/review-records.mjs';
 import { dependencyPreviewFromMenu, reviewDependencyOptions } from './menu-review-dependencies.mjs';
 import { field, multiline } from './lib/terminal.mjs';
 import { safePath } from './lib/workspace.mjs';
-import { configPreviewFromMenu, fileSummary } from './menu-configs.mjs';
-
-const comparisonLabels = {
-  unmapped: '新增候选（实例未映射）',
-  same: '与实例相同',
-  different: '内容已变更',
-  mixed: '不同映射的对照结果不一致',
-  locked: 'Pakku 已锁定相同文件',
-  'possible-replacement': '同一项目的其他发布文件，待确认',
-};
+import { configPreviewFromMenu, listUnscannedConfigs } from './menu-configs.mjs';
 
 function featureDetails(feature) {
   const meta = [];
@@ -80,16 +71,25 @@ export async function reviewFromMenu(root, target, ui, ensurePakku) {
       review = await reviewIntake(root, target, { offline });
     }
     printReview(target, review, ui.write, { compact: true });
-    const changed = review.items.filter(item => !['same', 'locked'].includes(item.comparison.status));
-    ui.write('候选 ' + review.items.length + ' 项  ·  待对照 ' + changed.length + ' 项');
-    for (const item of changed.slice(0, 5)) {
-      const state = item.comparison.status;
-      const summary = item.kind === 'config' ? fileSummary(item) : field(item.path) + '  ' + field(comparisonLabels[state] ?? state);
-      ui.write('  ' + summary + (item.enabled === false ? '（实机中已停用）' : ''));
-    }
-    if (changed.length > 5) ui.write('其余 ' + (changed.length - 5) + ' 项见审查报告。');
     if (await selectChanges(root, target, review, ui, ensurePakku, status, context)) return;
   }
+}
+
+export async function manageConfigs(root, target, ui, ensurePakku) {
+  const status = ui.status ?? ((_, text) => ui.write(text));
+  const file = await safePath(root, '.intake/current/manifest.json');
+  const exists = await fs.stat(file).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  if (!exists) return listUnscannedConfigs(root, target, ui);
+  const manifest = await readManifest(root);
+  let { review, reason } = await readCurrentReview(root, manifest, target);
+  if (!review) {
+    if (reason) status('info', field(reason));
+    status('progress', '正在用本次采集离线对照当前实例…');
+    review = await reviewIntake(root, target, { offline: true });
+  }
+  const selected = new Map();
+  return runPreviews(root, target, review, ui, ensurePakku, status,
+    () => configPreviewFromMenu(root, target, review, ui, selected));
 }
 
 async function selectChanges(root, target, review, ui, ensurePakku, status, context) {
@@ -99,8 +99,8 @@ async function selectChanges(root, target, review, ui, ensurePakku, status, cont
     label: '按功能提案选择', detail: '选择提案中的功能与依赖。',
     preview: () => featurePreview(root, target, ui, review, ensurePakku, status, context, features),
   }];
-  if (review.items.some(item => item.kind === 'config')) actions.push({
-    label: '按文件查看与采纳配置', detail: '对照单个配置的完整差异，按分发位置选择要采纳的文件。',
+  if (review.items.some(item => item.kind === 'config') || review.missingConfigs?.length) actions.push({
+    label: '按文件查看与采纳配置', detail: '打开配置管理，核对已托管配置或导入新配置。',
     preview: () => configPreviewFromMenu(root, target, review, ui, configs),
   });
   if (rows.length) actions.push({
@@ -113,26 +113,30 @@ async function selectChanges(root, target, review, ui, ensurePakku, status, cont
       descriptions: actions.map(a => a.detail),
     });
     if (action === null) return false;
-    for (;;) {
-      const preview = await actions[action].preview();
-      if (!preview) break;
-      if (preview.plan.scanId !== review.scanId) throw new Error('选择期间当前采集已更换，请重新审查。');
-      printSelection(target, preview, true, ui.write);
-      if (!preview.plan.changes.length) continue;
-      await showDiff(preview.directory, ui.writeDiff ?? ui.write);
-      if (!await ui.confirm('将这份预览写入正式实例并构建？', {
-        section: 'APPLY', facts: approvalFacts(target, preview),
-        warning: '确认后将复核源文件与实例，写入上述改动并构建。',
-        noLabel: '否，返回', yesLabel: '是，写入并构建',
-      })) continue;
-      if (!await ensurePakku()) continue;
-      status('progress', '正在复核并应用批准的预览，随后构建 ' + field(target.id) + '…');
-      const applied = await applyPrepared(root, target, preview.id);
-      printSelection(target, applied, false, ui.write, preview.id);
-      return true;
-    }
+    if (await runPreviews(root, target, review, ui, ensurePakku, status, actions[action].preview)) return true;
   } while (actions.length > 1);
   return false;
+}
+
+async function runPreviews(root, target, review, ui, ensurePakku, status, prepare) {
+  for (;;) {
+    const preview = await prepare();
+    if (!preview) return false;
+    if (preview.plan.scanId !== review.scanId) throw new Error('选择期间当前采集已更换，请重新审查。');
+    printSelection(target, preview, true, ui.write);
+    if (!preview.plan.changes.length) continue;
+    await showDiff(preview.directory, ui.writeDiff ?? ui.write);
+    if (!await ui.confirm('将这份预览写入正式实例并构建？', {
+      section: 'APPLY', facts: approvalFacts(target, preview),
+      warning: '确认后将复核源文件与实例，写入上述改动并构建。',
+      noLabel: '否，返回', yesLabel: '是，写入并构建',
+    })) continue;
+    if (!await ensurePakku()) continue;
+    status('progress', '正在复核并应用批准的预览，随后构建 ' + field(target.id) + '…');
+    const applied = await applyPrepared(root, target, preview.id);
+    printSelection(target, applied, false, ui.write, preview.id);
+    return true;
+  }
 }
 
 async function featurePreview(root, target, ui, review, ensurePakku, status, context, selected) {

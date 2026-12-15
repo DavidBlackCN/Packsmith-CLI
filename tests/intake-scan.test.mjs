@@ -69,6 +69,28 @@ test('按原路径分类并按哈希关联；重复 JAR 只读取一份元数据
   assert.equal(stats.snapshots, 1);
 });
 
+test('忽略备份文件和备份目录，区分禁用 JAR、普通名称和点名的存档', async t => {
+  const { source, stage, put } = await fixture(t);
+  const jar = zipSync({ 'fabric.mod.json': Buffer.from(JSON.stringify({ schemaVersion: 1, id: 'test', version: '1' })) });
+  await put('mods/demo.jar.disable', jar);
+  await put('mods/old.jar.disabled', jar);
+  await put('mods/demo.jar.bak', jar);
+  await put('config/en.old.toml', 'a = 1');
+  await put('config/en.toml.OLD', 'ignored');
+  await put('defaultconfigs/cache.backup/server.toml', 'ignored');
+  await put('shaderpacks/local.zip_B.zip.old', 'ignored');
+  await put('resourcepacks/old.zip.BAK', 'ignored');
+  await put('kubejs/user.js.bak', 'ignored');
+  await put('saves/World.old/datapacks/demo/pack.mcmeta', '{}');
+  const { items, stats, issues } = await scanInstance(source, stage, { world: 'World.old' });
+  assert.deepEqual(issues, []);
+  assert.deepEqual(items.map(item => item.path), [
+    'config/en.old.toml', 'mods/demo.jar.disable', 'mods/old.jar.disabled', 'saves/World.old/datapacks/demo/pack.mcmeta',
+  ]);
+  assert.equal(stats.filesHashed, 4);
+  assert.deepEqual(items.filter(item => item.kind === 'mod').map(item => item.enabled), [false, false]);
+});
+
 test('资源目录保留内部路径，归档、大文本和非文本只记元信息，屏蔽私密内容', async t => {
   const { source, stage, put } = await fixture(t);
   const texture = 'resourcepacks/本地包/assets/demo/textures/test.png';
