@@ -1,6 +1,7 @@
 name: Packsmith CLI
 on:
   push:
+    branches: ['**']
     tags-ignore: ['v*'] # publish.yml runs this suite for release tags.
   pull_request:
   workflow_dispatch:
