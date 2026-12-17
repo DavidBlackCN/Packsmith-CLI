@@ -1,0 +1,66 @@
+name: Stage Packsmith CLI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    if: github.event.deleted != true
+    runs-on: ubuntu-24.04
+    outputs:
+      channel: ${{ steps.release.outputs.channel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check version and preview package
+        id: release
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Expected CLI tag v$version"
+            exit 1
+          fi
+          case "$version" in
+            *-dev.*) channel=dev ;;
+            *-*) channel=next ;;
+            *) channel=latest ;;
+          esac
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "Preview @packsmith/cli@$version ($channel)" >> "$GITHUB_STEP_SUMMARY"
+          npm pack --dry-run --ignore-scripts
+
+  verify:
+    needs: preview
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created
+    uses: ./.github/workflows/ci.yml
+
+  stage:
+    needs: [preview, verify]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm install --global npm@11.19.0 --ignore-scripts --no-audit --no-fund
+      - name: Stage for maintainer approval on npm
+        env:
+          CHANNEL: ${{ needs.preview.outputs.channel }}
+        run: npm stage publish --access public --tag "$CHANNEL" --ignore-scripts
