@@ -1,8 +1,20 @@
 {
   "name": "@packsmith/cli",
   "version": "3.0.0-dev.6",
-  "repository": "github:DavidBlackCN/Packsmith-CLI",
-  "description": "Minecraft 整合包采集、审查、工程维护与构建工具",
+  "description": "Minecraft 整合包开发工具，支持实机采集、依赖管理、多版本维护和构建",
+  "keywords": ["minecraft", "modpack", "pakku", "modrinth", "curseforge", "cli"],
+  "homepage": "https://github.com/DavidBlackCN/Packsmith-CLI#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DavidBlackCN/Packsmith-CLI.git"
+  },
+  "bugs": {
+    "url": "https://github.com/DavidBlackCN/Packsmith-CLI/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "license": "CC0-1.0",
   "bin": {
     "packsmith": "tools/mp.mjs"
