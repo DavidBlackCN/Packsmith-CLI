@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util';
-import { printDependencyChanges } from './lib/command-output.mjs';
+import { dependencyReviewText, printDependencyChanges } from './lib/command-output.mjs';
 import { listCompatibleReleases, searchProjects } from './lib/dependency-catalog.mjs';
 import { applyDependencyPreview, prepareDependencyPreviews } from './lib/dependency-preview.mjs';
 import { readTargetMetadata } from './lib/direct-dependencies.mjs';
@@ -17,6 +17,7 @@ const help = [
   '  update --all                            检查全部受管依赖',
   '  remove --project <项目 ID>',
   '  apply --prepared <预览编号> [--target <id>]  只写入编号对应的一个实例',
+  '    --accept-runtime  仅在已核对本次预览中的版本冲突后，接受 JAR 声明允许的候选版本',
   '增删更新只生成预览。--target 和 --project 可以重复，指定发布 ID 时只选一个项目。',
   '--platform 可选 modrinth（默认）或 curseforge。update --all 使用锁中的平台。',
 ].join('\n');
@@ -31,7 +32,7 @@ function parse(action, args) {
     ...(edit && { project: list }),
     ...(['add', 'update'].includes(action) && { release: string }),
     ...(action === 'update' && { all: { type: 'boolean' } }),
-    ...(action === 'apply' && { prepared: string }),
+    ...(action === 'apply' && { prepared: string, 'accept-runtime': { type: 'boolean' } }),
   } });
   for (const key of ['prepared', 'release', 'platform']) {
     if (tokens.filter(t => t.name === key).length > 1) throw new Error('--' + key + ' 只能指定一次');
@@ -78,9 +79,14 @@ function printPreviews(results) {
     else if (!preview) console.log('无可预览的改动。');
     else {
       printDependencyChanges(preview.changes);
+      for (const review of preview.reviews) {
+        console.log(review.kind === 'skip-loader' ? style.info(dependencyReviewText(review)) : style.warn(dependencyReviewText(review)));
+      }
       for (const { name, rule } of preview.keptRules) console.log('保留项目规则  ' + field(name) + '  ·  ' + field(rule.key));
       console.log('差异  ' + field(preview.diffPath));
-      console.log('核对后写入  pnpm mp deps apply --prepared ' + preview.id);
+      const confirm = preview.reviews.some(r => r.kind === 'confirm-version');
+      console.log((confirm ? '确认采用上述候选版本后写入' : '核对后写入') + '  pnpm mp deps apply --prepared ' +
+        preview.id + (confirm ? ' --accept-runtime' : ''));
     }
   }
 }
@@ -112,7 +118,7 @@ export async function runDependencies(root, [action, ...args]) {
   const workspace = await loadWorkspace(root);
   const targets = target.map(id => selectTarget(workspace, id));
   if (action === 'apply') {
-    const result = await applyDependencyPreview(root, targets[0], values.prepared);
+    const result = await applyDependencyPreview(root, targets[0], values.prepared, { acceptRuntime: values['accept-runtime'] });
     if (values.json) return json(result);
     printDependencyChanges(result.changes);
     console.log(terminal().ok(field(result.target.id) + (result.alreadyApplied ? ' 已包含这些改动。' : ' 已写入依赖锁。')));

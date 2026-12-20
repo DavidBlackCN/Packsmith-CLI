@@ -1,8 +1,8 @@
-import { printDependencyChanges } from './lib/command-output.mjs';
+import { dependencyReviewText, printDependencyChanges } from './lib/command-output.mjs';
 import { searchProjects } from './lib/dependency-catalog.mjs';
 import { applyMultiDependencies, compareDependencies, describeComparison, prepareMultiDependencies } from './lib/multi-dependencies.mjs';
 import { field } from './lib/terminal.mjs';
-import { chooseProject, ruleText, runTask } from './menu-dependencies.mjs';
+import { chooseProject, confirmRuntime, ruleText, runTask } from './menu-dependencies.mjs';
 
 const platforms = { modrinth: 'Modrinth', curseforge: 'CurseForge' };
 const kinds = { MOD: 'Mod', RESOURCE_PACK: '资源包', SHADER: '光影' };
@@ -59,6 +59,7 @@ function previewDetails({ preview, issues }) {
   const summary = direct.slice(0, 3).map(c => c.name).join('、') + (direct.length > 3 ? ' 等' : '');
   const meta = [summary, '完整差异  ' + preview.diffPath];
   printDependencyChanges(preview.changes, line => meta.push(line.trim()));
+  meta.push(...preview.reviews.map(dependencyReviewText));
   for (const { name, rule } of preview.keptRules) meta.push('保留配置  ' + name + '  ·  ' + ruleText(rule));
   return { detail, meta, summary };
 }
@@ -105,7 +106,8 @@ async function previewBatch(root, ui, comparison, action, projects, options) {
         warning: ids.length > 1 ? '每个实例独立写入。某个实例失败时，其他实例已写入的改动会保留。' : undefined,
         noLabel: '否，返回预览', yesLabel: '是，写入 ' + ids.length + ' 个实例',
       })) continue;
-      const results = await applyMultiDependencies(root, batch, ids);
+      for (const i of checked) if (!await confirmRuntime(ui, ready[i].preview)) return false;
+      const results = await applyMultiDependencies(root, batch, ids, { acceptRuntime: true });
       for (const result of results) {
         if (result.status === 'failed') ui.error(result.target.id + '  ·  ' + field(result.error));
         else ui.status('ok', '已写入 ' + field(result.target.path) + '/pakku-lock.json');

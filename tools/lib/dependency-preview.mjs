@@ -24,12 +24,13 @@ function validateProjects(action, projects) {
 
 // Keep only the reviewed lock and diff. The disposable Pakku working tree can contain downloads.
 async function savePreview(root, action, preview) {
-  const { target, before, after, configHash, changes, keptRules } = preview;
+  const { target, before, after, configHash, changes, keptRules, reviews } = preview;
   const bytes = await fs.readFile(await safePath(preview.staged, lockFile));
   if (sha256(bytes) !== after) throw new Error('候选锁文件在准备期间已变化');
   const diff = await fs.readFile(preview.diffPath);
-  const plan = { schema: 1, preparedAt: new Date().toISOString(), target, action, before, after,
-    configHash, changes, keptRules, diffSha256: sha256(diff) };
+  // Older clients must not apply a plan that requires a separate confirmation.
+  const plan = { schema: reviews.length ? 2 : 1, preparedAt: new Date().toISOString(), target, action, before, after,
+    configHash, changes, keptRules, reviews, diffSha256: sha256(diff) };
   const raw = JSON.stringify(plan, null, 2) + '\n';
   const id = sha256(raw);
   const base = await safePath(root, store);
@@ -44,7 +45,7 @@ async function savePreview(root, action, preview) {
   } finally {
     await temp.remove();
   }
-  return { id, directory, diffPath: path.join(directory, 'changes.diff'), changes, keptRules, before, after, configHash };
+  return { id, directory, diffPath: path.join(directory, 'changes.diff'), changes, keptRules, reviews, before, after, configHash };
 }
 
 export async function prepareDependencyPreviews(root, targets, action, projects, options = {}) {
@@ -71,19 +72,20 @@ export async function prepareDependencyPreviews(root, targets, action, projects,
   }
 }
 
-export async function applyDependencyPreview(root, target, id) {
+export async function applyDependencyPreview(root, target, id, options) {
   if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) throw new Error('请用 --prepared 指定完整的依赖预览编号');
   const directory = await safePath(root, store + '/' + id);
   const raw = await fs.readFile(await safePath(directory, 'plan.json'));
   if (sha256(raw) !== id) throw new Error('依赖预览内容已变化，请重新准备');
   const plan = JSON.parse(raw);
-  if (plan.schema !== 1 || !plan.target?.id || !plan.changes?.length) throw new Error('依赖预览格式无效');
+  if (![1, 2].includes(plan.schema) || !plan.target?.id || !plan.changes?.length ||
+      (plan.schema === 2 && !plan.reviews?.length)) throw new Error('依赖预览格式无效');
   if (sha256(await fs.readFile(await safePath(directory, 'changes.diff'))) !== plan.diffSha256) {
     throw new Error('预览差异已变化，请重新准备');
   }
   if (sha256(await fs.readFile(await safePath(directory, lockFile))) !== plan.after) {
     throw new Error('候选锁文件已变化，请重新准备');
   }
-  const { alreadyApplied } = await applyDirectDependencies(root, target ?? plan.target, { ...plan, staged: directory });
-  return { id, target: plan.target, changes: plan.changes, alreadyApplied };
+  const { alreadyApplied } = await applyDirectDependencies(root, target ?? plan.target, { ...plan, staged: directory }, options);
+  return { id, target: plan.target, changes: plan.changes, reviews: plan.reviews, alreadyApplied };
 }

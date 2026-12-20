@@ -72,14 +72,14 @@ export async function prepareDirectDependencies(root, target, operations, option
       if (!['add', 'update', 'remove'].includes(op.action)) throw new Error('依赖操作须为新增、更新或移除');
       return { ...op, type: 'dependency' };
     });
-    const { changes } = await runDependencyOperations(root, dir, requests, op => {
+    const { changes, reviews } = await runDependencyOperations(root, dir, requests, op => {
       const { platform, release } = op;
       if (before.lock.target !== 'multiplatform' && before.lock.target !== platform) throw new Error('所选来源与实例的发行平台不符');
       if (!validReleaseFile(platform, release) || !isCompatibleRelease(release, before.lock)) {
         throw new Error('发布文件缺少兼容标签、长度或所需哈希');
       }
       return { item: { path: release.fileName, size: release.size, ...release.hashes }, releases: { [platform]: release } };
-    }, options);
+    }, { ...options, evidenceDir: temp.path });
     const after = await fs.readFile(await safePath(dir, lockFile));
     const config = JSON.parse(await fs.readFile(await safePath(dir, 'pakku.json')));
     if (!isDeepStrictEqual(config, before.config)) {
@@ -114,7 +114,7 @@ export async function prepareDirectDependencies(root, target, operations, option
       }
     }
     options.signal?.throwIfAborted();
-    return { target, changes, keptRules, staged: dir, diffPath, before: before.lockHash, after: sha256(after),
+    return { target, changes, reviews, keptRules, staged: dir, diffPath, before: before.lockHash, after: sha256(after),
       configHash: before.configHash, dispose: temp.remove };
   } catch (error) {
     await temp.remove();
@@ -122,8 +122,11 @@ export async function prepareDirectDependencies(root, target, operations, option
   }
 }
 
-export async function applyDirectDependencies(root, target, preview) {
+export async function applyDirectDependencies(root, target, preview, { acceptRuntime = false } = {}) {
   if (!isDeepStrictEqual(preview.target, target)) throw new Error('此预览属于另一个实例');
+  if (preview.reviews?.some(r => r.kind === 'confirm-version') && !acceptRuntime) {
+    throw new Error('平台指定版本与候选锁不同。核对 fabric.mod.json 和实际版本后，仅对此预览使用 --accept-runtime 确认。');
+  }
   const verify = async () => {
     if ((await readTargetMetadata(root, target)).configHash !== preview.configHash) throw new Error('预览后 Pakku 配置已变化');
   };

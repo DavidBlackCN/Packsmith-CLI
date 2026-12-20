@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { strToU8, zipSync } from 'fflate';
+import { confirmRuntime } from '../tools/menu-dependencies.mjs';
+import { dependencyReviewText } from '../tools/lib/command-output.mjs';
 import { applyDependencyPreview, prepareDependencyPreviews } from '../tools/lib/dependency-preview.mjs';
 import { sha256 } from '../tools/lib/pakku.mjs';
 
@@ -146,4 +150,136 @@ test('CurseForge 精确文件使用平台数字文件 ID，不要求稳定版', 
   const [{ preview }] = await prepare('add', [{ platform: 'curseforge', id: '42', type: 'MOD', releaseId: '9' }]);
   await applyDependencyPreview(root, undefined, preview.id);
   assert.deepEqual((await lock(0)).projects, [project('42', '9', 'curseforge')]);
+});
+
+// Model the actual platform shape, including Pakku's surviving required_dependencies
+// and a jar whose mod ID is unrelated to its platform project ID.
+function fabricCase(mc, { zoom, actual = '0.9.2+mc26.2', depends, breaks, loaders = ['forge', 'neoforge'],
+  corrupt, badHash, dangling, downgrade, rename = false } = {}) {
+  const main = zoom ? 'w7ThoJFB' : 'fxxUqruK', lib = zoom ? '1eAoo2KR' : 'AANobbMI';
+  const releaseId = zoom || 'LzyXnE51', other = '1vrSzlao';
+  const modId = zoom ? 'yet_another_config_lib_v3' : rename ? 'another_library' : 'sodium';
+  const versions = new Map(), files = new Map();
+  function jar(id, projectId, spec, required = [], tags = ['fabric']) {
+    const bytes = zipSync({ 'fabric.mod.json': strToU8(JSON.stringify({ schemaVersion: 1, ...spec })) });
+    files.set(id, bytes);
+    const hashes = { sha512: createHash('sha512').update(bytes).digest('hex') };
+    const filename = projectId + '-' + id + '.jar';
+    versions.set(id, { id, project_id: projectId, version_number: spec.version, loaders: tags, game_versions: [mc],
+      dependencies: required.map(([project_id, version_id]) => ({ dependency_type: 'required', project_id, version_id })),
+      files: [{ filename, hashes, size: bytes.length, url: 'https://cdn.modrinth.com/data/' + projectId + '/versions/' + id + '/' + filename }] });
+    const p = project(projectId, id);
+    Object.assign(p.files[0], { size: bytes.length, hashes: { ...hashes }, loaders: tags, required_dependencies: required.map(d => d[0]) });
+    return p;
+  }
+  const wanted = jar('2Yom1N68', lib, { id: modId, version: '0.9.1' });
+  const locked = jar('xJZxADzI', lib, { id: modId, version: actual });
+  if (badHash) locked.files[0].hashes.sha512 = '1'.repeat(128);
+  const source = jar(releaseId, main, { id: zoom ? 'zoomify' : 'voxy', version: zoom ? '2.17.2' : '0.2.19-beta',
+    depends: depends ?? { [modId]: zoom ? '*' : ['=0.9.1', '>=0.9.2- <=0.9.2'] }, breaks },
+    zoom ? [[lib], [other]] : [[lib, '2Yom1N68']], zoom ? ['fabric', 'neoforge'] : ['fabric']);
+  if (dangling) source.pakku_links = [other];
+  const fetchImpl = async url => {
+    const [, , kind, id, route] = url.pathname.split('/');
+    if (url.hostname === 'cdn.modrinth.com') {
+      const bytes = files.get(route).slice();
+      if (corrupt === route) bytes[0] ^= 1;
+      return new Response(bytes);
+    }
+    if (kind === 'version') return Response.json(versions.get(id));
+    if (route === 'version') return Response.json([...versions.values()].filter(v => v.project_id === id));
+    assert.equal(id, other);
+    return Response.json({ id, title: 'KotlinLangForge', project_type: 'mod', loaders });
+  };
+  const execute = async (_, args, { cwd }) => {
+    const file = path.join(cwd, 'pakku-lock.json');
+    const lock = JSON.parse(await fs.readFile(file));
+    const [id] = args.at(-1).split(':');
+    lock.projects = lock.projects.filter(p => p.id.modrinth !== id && !(downgrade && p.id.modrinth === lib));
+    if (downgrade) lock.projects.push(wanted);
+    lock.projects.push(id === main ? source : locked);
+    await fs.writeFile(file, JSON.stringify(lock));
+    return { code: 0 };
+  };
+  return { locked, source, wanted, options: { fetchImpl, execute },
+    selected: { ...item, id: main, releaseId }, library: { ...item, id: lib, releaseId: 'xJZxADzI' } };
+}
+
+const mp = path.resolve(import.meta.dirname, '../tools/mp.mjs');
+function apply(root, id, ...flags) {
+  return execFileSync(process.execPath, [mp, 'deps', 'apply', '--prepared', id, ...flags], {
+    cwd: root, windowsHide: true, encoding: 'utf8', stdio: 'pipe',
+  });
+}
+
+test('直接新增 Zoomify，26.2 至 26.4 仅跳过已核实的跨加载器引用，原锁引用保留', async t => {
+  const cases = ['2G1MPaaj', 'TmQ26dl5', '4zz5dAAC'].map((zoom, i) => fabricCase('26.' + (i + 2), { zoom }));
+  const { root, targets, lock } = await fixture(t, cases.map(c => [c.locked]));
+  for (const [i, c] of cases.entries()) {
+    const [row] = await prepareDependencyPreviews(root, [targets[i]], 'add', [c.selected], c.options);
+    assert.equal(row.status, 'ready', row.error);
+    const { reviews, id } = row.preview;
+    assert.equal(reviews.length, 1);
+    assert.match(dependencyReviewText(reviews[0]), /跳过 KotlinLangForge.*forge\/neoforge/);
+    assert.deepEqual((await lock(i)).projects, [c.locked]);
+    apply(root, id);
+    assert.deepEqual((await lock(i)).projects, [c.locked, c.source]);
+  }
+});
+
+test('Voxy 直接新增须按预览确认，JAR 的范围允许保留 Sodium 0.9.2，不降级、不额外安装', async t => {
+  const c = fabricCase('26.2');
+  const { prepare, root, lock, file } = await fixture(t, [[c.locked]]);
+  const [row] = await prepare('add', [c.selected], c.options);
+  assert.equal(row.status, 'ready', row.error);
+  const { id, reviews, directory } = row.preview;
+  assert.equal(reviews.length, 1);
+  assert.match(dependencyReviewText(reviews[0]), /0\.9\.1.*2Yom1N68.*0\.9\.2\+mc26\.2.*xJZxADzI.*fabric.mod.json.*>=0.9.2- <=0.9.2/);
+  assert.equal(await confirmRuntime({ confirm: async () => false }, { reviews, target: row.target }), false);
+  assert.throws(() => apply(root, id), /--accept-runtime/);
+  assert.deepEqual((await lock(0)).projects, [c.locked]);
+  const bytes = await fs.readFile(file(0));
+  await fs.appendFile(file(0), ' ');
+  assert.throws(() => apply(root, id, '--accept-runtime'), /不一致/);
+  await fs.writeFile(file(0), bytes);
+  apply(root, id, '--accept-runtime');
+  assert.deepEqual((await lock(0)).projects, [c.locked, c.source]);
+  await fs.appendFile(path.join(directory, 'plan.json'), ' ');
+  assert.throws(() => apply(root, id, '--accept-runtime'), /预览内容已变化/);
+  const [removed] = await prepare('remove', [{ ...item, id: c.library.id }], c.options);
+  assert.match(removed.error, /仍依赖/);
+});
+
+test('单独更新前置或要求方时重新核实，按真实 mod ID 匹配', async t => {
+  const c = fabricCase('26.2', { rename: true });
+  const { prepare, root, lock } = await fixture(t, [[c.wanted, c.source]]);
+  const [result] = await prepare('update', [c.library], c.options);
+  assert.equal(result.status, 'ready', result.error);
+  assert.throws(() => apply(root, result.preview.id), /accept-runtime/);
+  apply(root, result.preview.id, '--accept-runtime');
+  assert.deepEqual((await lock(0)).projects, [c.source, c.locked]);
+  const old = project(c.selected.id, 'old');
+  const second = await fixture(t, [[c.locked, old]]);
+  const [updated] = await second.prepare('update', [c.selected], c.options);
+  assert.equal(updated.status, 'ready', updated.error);
+  assert.throws(() => apply(second.root, updated.preview.id), /accept-runtime/);
+});
+
+test('适用或未知加载器、失效链接、缺失声明、运行时冲突、自动降级和异常哈希均阻断', async t => {
+  const zoom = '2G1MPaaj';
+  for (const [options, reason] of [
+    [{ zoom, loaders: ['fabric'] }, /必需依赖/], [{ zoom, loaders: [] }, /必需依赖/],
+    [{ zoom, dangling: true }, /失效关联/], [{ zoom, depends: { missing: '*' } }, /必需前置/],
+    [{ actual: '0.9.3' }, /未允许/], [{ depends: {} }, /未允许/],
+    [{ depends: { sodium: '~0.9' } }, /无法核实/], [{ breaks: { sodium: '>=0.9.2' } }, /排斥/],
+    [{ downgrade: true }, /替换已锁定/], [{ badHash: true }, /哈希/],
+    [{ corrupt: 'LzyXnE51' }, /哈希/], [{ corrupt: 'xJZxADzI' }, /哈希/],
+  ]) {
+    const c = fabricCase('26.2', options);
+    const { prepare, lock } = await fixture(t, [[c.locked]]);
+    const [result] = await prepare('add', [c.selected], c.options);
+    assert.equal(result.status, 'failed', JSON.stringify(options));
+    assert.match(result.error, reason);
+    assert.deepEqual((await lock(0)).projects, [c.locked]);
+  }
 });

@@ -165,7 +165,7 @@ export async function prepareMultiDependencies(root, comparison, action, project
   }
 }
 
-export async function applyMultiDependencies(root, batch, approvedIds) {
+export async function applyMultiDependencies(root, batch, approvedIds, options) {
   const ready = new Map(batch.results.filter(r => r.status === 'ready').map(r => [r.target.id, r]));
   if (new Set(approvedIds).size !== approvedIds.length || approvedIds.some(id => !ready.has(id))) {
     throw new Error('只能批准已生成预览的实例，每个实例只能批准一次');
@@ -174,7 +174,7 @@ export async function applyMultiDependencies(root, batch, approvedIds) {
   for (const id of approvedIds) {
     const { target, preview } = ready.get(id);
     try {
-      await applyDirectDependencies(root, target, preview);
+      await applyDirectDependencies(root, target, preview, options);
       results.push({ target, status: 'applied' });
     } catch (error) {
       results.push({ target, status: 'failed', error: error.message });

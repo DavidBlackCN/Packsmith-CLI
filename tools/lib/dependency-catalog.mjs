@@ -24,7 +24,7 @@ function projectInput(platform, input) {
   throw new Error('请输入所选平台的 Mod、资源包或光影项目主页链接');
 }
 
-function api(platform, { fetchImpl = fetch, curseforgeKey = process.env.CURSEFORGE_API_KEY, signal } = {}) {
+export function catalogQuery(platform, { fetchImpl = fetch, curseforgeKey = process.env.CURSEFORGE_API_KEY, signal } = {}) {
   if (!['modrinth', 'curseforge'].includes(platform)) throw new Error('请选择 Modrinth 或 CurseForge');
   const headers = { Accept: 'application/json', 'User-Agent': userAgent };
   const base = platform === 'modrinth' ? 'https://api.modrinth.com/v2' : 'https://api.curseforge.com/v1';
@@ -95,7 +95,7 @@ async function resolveProjects(platform, input, query, allowSearch) {
 }
 
 export async function searchProjects(platform, input, options) {
-  return resolveProjects(platform, input, api(platform, options), true);
+  return resolveProjects(platform, input, catalogQuery(platform, options), true);
 }
 
 export function validReleaseFile(platform, release) {
@@ -160,7 +160,7 @@ async function curseforgeReleases(query, project, lock) {
 }
 
 export async function listCompatibleReleases(platform, input, lock, options) {
-  const query = api(platform, options);
+  const query = catalogQuery(platform, options);
   // Never search by name when resolving a locked ID or a user-selected project.
   const projects = typeof input === 'string' ? await resolveProjects(platform, input, query, false) : [input];
   if (projects.length !== 1) throw new Error(projects.length ? '存在多个同名项目，请先选择具体项目' : '未找到对应项目');

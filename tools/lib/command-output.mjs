@@ -124,6 +124,16 @@ function describeRelease(endpoint) {
 
 const fileAction = change => change.before === null ? '新增' : change.after === null ? '移除' : '修改';
 
+export function dependencyReviewText(review) {
+  const { source, projectId, name, loaders, expected, actual, modId, range } = review;
+  if (review.kind === 'skip-loader') {
+    return field(source.modId + ' 跳过 ' + (name ?? projectId) + ' (' + projectId + ')，仅支持 ' +
+      loaders.join('/') + '，Fabric 的必需依赖已核实。');
+  }
+  return field(source.modId + ' → ' + modId + '  ·  Modrinth 指定 ' + expected.version + ' (' + expected.versionId +
+    ')，候选锁为 ' + actual.version + ' (' + actual.versionId + ')，fabric.mod.json 允许 ' + [range].flat().join(' 或 '));
+}
+
 export function printDependencyChanges(deps, write = console.log) {
   write('依赖变更：' + deps.length);
   if (deps.length) {

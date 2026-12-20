@@ -85,6 +85,8 @@ pnpm mp deps remove --project gvQqBUqZ --target fabric-1.21.1
 
 可重复指定 `--project` 和 `--target`。省略目标时，变更只针对默认或唯一实例。`--json` 在 `results` 中分别给出各实例的 `ready`、`skipped` 或 `failed` 状态。部分项目查询失败时命令返回非零退出码，检查每个实例的 `issues` 和已有的预览。核对 `preview.diffPath` 及直接、连带依赖，按批准的 `preview.id` 运行 `pnpm mp deps apply --prepared <编号>`。一次只写入对应实例的 `pakku-lock.json`，构建另行执行。
 
+Fabric 实例遇到 Modrinth 依赖声明冲突时，预览会下载相关 JAR，校验哈希并读取 `fabric.mod.json`。在 `preview.reviews` 中，`skip-loader` 说明为什么跳过其他加载器的前置，`confirm-version` 列出平台指定版本、候选版本和 JAR 允许的范围。核对并同意本次预览里的所有版本差异后，运行 `pnpm mp deps apply --prepared <编号> --accept-runtime`。锁文件或配置变动后需重新预览。缺失适用前置、版本不兼容或证据不足时无法确认写入。
+
 ## 开发与验证
 
 在工具源码目录运行以下命令。

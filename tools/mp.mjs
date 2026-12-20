@@ -22,7 +22,7 @@ const help = `Packsmith ${pkg.version}   ·   packsmith <命令> [参数]
   pnpm mp deps search <关键词> [--platform <平台>] [--target <id>] [--json]  搜索项目或查询适配版本
   pnpm mp deps add|update|remove --project <项目> [--target <id> ...] [--json]  预览依赖改动
   pnpm mp deps update --all [--target <id> ...] [--json]  预览全部可更新的依赖
-  pnpm mp deps apply --prepared <预览编号> [--target <id>] [--json]  写入单个实例的依赖预览
+  pnpm mp deps apply --prepared <预览编号> [--target <id>] [--accept-runtime] [--json]  写入单个实例的依赖预览
   pnpm mp migration --from <id> --mc <版本> --loader <名称> --loader-version <版本> [--offline] [--json]  评估迁移
   pnpm check [--target <id>]   检查目标的 Pakku 工程与覆盖资源
   pnpm build [--target <id>]   构建并校验整合包

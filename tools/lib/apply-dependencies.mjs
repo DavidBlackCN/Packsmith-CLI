@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { enrichJarFingerprints } from './intake-scan.mjs';
+import { fabricReview } from './fabric-dependencies.mjs';
 import { pakku, requireSuccess } from './pakku.mjs';
 import { field } from './terminal.mjs';
 import { readJson, safePath } from './workspace.mjs';
@@ -131,7 +132,7 @@ function verifyLockedRelease(project, platform, release, item, lock) {
 function* dependencyReferences(project) {
   for (const id of project.pakku_links ?? []) yield { index: 'byId', id };
   for (const file of project.files ?? []) {
-    for (const id of file.required_dependencies ?? []) yield { index: 'byPlatform', id: key(file.type, id) };
+    for (const id of file.required_dependencies ?? []) yield { index: 'byPlatform', id: key(file.type, id), platform: file.type, projectId: id };
   }
 }
 
@@ -159,8 +160,10 @@ function previousProject(project, before) {
   return unique[0];
 }
 
-function summarize(before, after, requests, lock) {
+async function summarize(before, after, requests, lock, options) {
   checkRemovedDependencies(before, after);
+  const review = options.evidenceDir && fabricReview(lock, before, after, options);
+  const skipped = new Map();
   const originals = new Set(requests.map(r => r.from).filter(Boolean));
   const selected = new Set();
   for (const request of requests) {
@@ -180,13 +183,24 @@ function summarize(before, after, requests, lock) {
       for (const dep of release.dependencies ?? []) {
         if (dep.type !== 'required') continue;
         const parent = dep.projectId && after.byPlatform.get(key(platform, dep.projectId));
+        const prior = dep.projectId && before.byPlatform.get(key(platform, dep.projectId));
+        if (review && dep.versionId && prior && parent && !originals.has(prior) &&
+            !isDeepStrictEqual(prior.files, parent.files)) {
+          throw new Error('Pakku 尝试替换已锁定的前置，请单独预览更新：' + projectLabel(prior));
+        }
         const candidates = dep.projectId ? (parent ? [parent] : []) : [...after.byId.values()];
         if ((dep.projectId && !parent) || (dep.versionId && !candidates.some(candidate =>
           candidate.files?.some(f => f.type === platform && String(f.id) === String(dep.versionId))))) {
-          const missing = dep.projectId && before.byPlatform.get(key(platform, dep.projectId));
           const identity = key(platform, dep.projectId ?? dep.versionId);
+          if (review && platform === 'modrinth' && await review.resolve(project, dep)) {
+            if (!parent) {
+              if (!skipped.has(project)) skipped.set(project, new Set());
+              skipped.get(project).add(identity);
+            }
+            continue;
+          }
           throw new Error('Pakku 未解析发布方声明的必需依赖：' + projectLabel(project) + ' 需要 ' +
-            (missing ? projectLabel(missing) + ' · ' : '') + field(identity) +
+            (prior ? projectLabel(prior) + ' · ' : '') + field(identity) +
             (dep.projectId && dep.versionId ? ' / ' + field(dep.versionId) : ''));
         }
       }
@@ -206,8 +220,10 @@ function summarize(before, after, requests, lock) {
 
   const closure = new Set(selected);
   for (const project of closure) {
-    for (const { index, id } of dependencyReferences(project)) {
+    for (const { index, id, platform, projectId } of dependencyReferences(project)) {
+      if (index === 'byPlatform' && skipped.get(project)?.has(id)) continue;
       const dependency = after[index].get(id);
+      if (!dependency && review && platform === 'modrinth' && await review.resolve(project, { projectId })) continue;
       if (!dependency) throw new Error('Pakku 候选缺少必需依赖或含失效关联：' + projectLabel(project) + ' 需要 ' + field(id));
       closure.add(dependency);
     }
@@ -251,7 +267,8 @@ function summarize(before, after, requests, lock) {
     if (!requests.some(r => r.removeFirst && r.from === old)) throw new Error('Pakku 意外移除了原锁项目：' + old.pakku_id);
     record('remove', true, old, null);
   }
-  return { changes };
+  if (review) await review.checkDependents(selected);
+  return { changes, ...(review && { reviews: review.reviews }) };
 }
 
 export async function runDependencyOperations(root, stagedTargetDir, operations, resolveRelease, options) {
@@ -304,7 +321,7 @@ export async function runDependencyOperations(root, stagedTargetDir, operations,
   const { projects: oldProjects, ...oldHeader } = original;
   const { projects: newProjects, ...newHeader } = current;
   if (!isDeepStrictEqual(oldHeader, newHeader)) throw new Error('Pakku 改动了锁文件中的实例或版本信息');
-  return summarize(before, projectIndex(current), requests, current);
+  return summarize(before, projectIndex(current), requests, current, options);
 }
 
 export function prepareDependencies(root, stagedTargetDir, operations, context) {

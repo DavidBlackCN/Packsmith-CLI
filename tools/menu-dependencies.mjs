@@ -1,4 +1,4 @@
-import { printDependencyChanges } from './lib/command-output.mjs';
+import { dependencyReviewText, printDependencyChanges } from './lib/command-output.mjs';
 import { listCompatibleReleases, searchProjects } from './lib/dependency-catalog.mjs';
 import { applyDirectDependencies, listLockedDependencies, prepareDirectDependencies } from './lib/direct-dependencies.mjs';
 import { field } from './lib/terminal.mjs';
@@ -133,6 +133,21 @@ async function chooseReleases(ui, context, lock, project, options, commit) {
   return false;
 }
 
+export async function confirmRuntime(ui, preview) {
+  for (const review of preview.reviews) {
+    if (review.kind === 'skip-loader') ui.status('info', dependencyReviewText(review));
+    else if (!await ui.confirm('按 Fabric 声明接受本次候选版本？', {
+      section: 'CONFIRM DEPS', context: preview.target.id, warning: dependencyReviewText(review),
+      facts: [['要求方', review.source.modId], ['前置', review.modId],
+        ['Modrinth', review.expected.version + ' (' + review.expected.versionId + ')'],
+        ['候选锁', review.actual.version + ' (' + review.actual.versionId + ')'],
+        ['fabric.mod.json', [review.range].flat().join(' 或 ')]],
+      yesLabel: '是，仅本次接受', noLabel: '否，返回',
+    })) return false;
+  }
+  return true;
+}
+
 async function confirmChanges(root, target, ui, context, operations, options) {
   const progress = (done, total) => '正在副本中解析依赖  ' + done + ' / ' + total + '  ·  取消后等待当前 Pakku 命令结束';
   let preview;
@@ -147,6 +162,7 @@ async function confirmChanges(root, target, ui, context, operations, options) {
     printDependencyChanges(preview.changes, ui.write);
     if (!preview.changes.length) { ui.status('info', '锁文件已包含所选发布。'); return false; }
     const direct = preview.changes.filter(c => c.direct).length;
+    if (!await confirmRuntime(ui, preview)) return false;
     if (!await ui.confirm('写入这次依赖变更？', {
       section: 'CONFIRM DEPS', context, facts: [
         ['写入文件', target.path + '/pakku-lock.json'], ['直接变更', direct], ['连带变更', preview.changes.length - direct],
@@ -155,7 +171,7 @@ async function confirmChanges(root, target, ui, context, operations, options) {
           [name + ' 的配置', ruleText(rule) + (removed ? '（保留供重新添加时使用）' : '（保留）')]),
       ], yesLabel: '是，写入锁文件', noLabel: '否，返回',
     })) return false;
-    await applyDirectDependencies(root, target, preview);
+    await applyDirectDependencies(root, target, preview, { acceptRuntime: true });
     ui.status('ok', '依赖已写入 ' + field(target.path) + '/pakku-lock.json。');
     return true;
   } finally {
