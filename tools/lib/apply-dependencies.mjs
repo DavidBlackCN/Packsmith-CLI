@@ -28,6 +28,31 @@ function projectIndex(lock) {
   return { byId, byPlatform };
 }
 
+export function projectRules(config, project) {
+  // Pakku matches IDs, slugs and aliases literally, and ignores case and whitespace for display names.
+  const normalize = value => value.toLowerCase().replace(/\s/g, '');
+  const ids = Object.values(project.id ?? {}).filter(id => id != null).map(String);
+  const keys = new Set([...ids, ...Object.values(project.slug ?? {})]);
+  const names = Object.values(project.name ?? {}).map(normalize);
+  let aliases = project.aliases ?? [];
+  const rules = [];
+  for (const [key, rule] of Object.entries(config.projects ?? {})) {
+    const alias = Array.isArray(aliases) && aliases.includes(key);
+    if (!key.trim() || (!keys.has(key) && !alias && !names.includes(normalize(key)))) continue;
+    rules.push({ ...rule, key });
+    aliases = rule.aliases ?? aliases;
+  }
+  return rules;
+}
+
+function sideSync(config, old, current) {
+  if (old.side === current.side || !['CLIENT', 'SERVER', 'BOTH'].includes(current.side)) return;
+  const rules = projectRules(config, old).filter(rule => rule.side != null);
+  if (!rules.length || rules.some(rule => rule.side !== current.side)) return;
+  return { from: old.side ?? null, to: current.side, rules: rules.map(rule => rule.key),
+    only: isDeepStrictEqual({ ...old, side: current.side }, current) };
+}
+
 export function describeLockedProject(project) {
   if (!project) return null;
   return {
@@ -160,7 +185,7 @@ function previousProject(project, before) {
   return unique[0];
 }
 
-async function summarize(before, after, requests, lock, options) {
+async function summarize(before, after, requests, lock, config, options) {
   checkRemovedDependencies(before, after);
   const review = options.evidenceDir && fabricReview(lock, before, after, options);
   const skipped = new Map();
@@ -234,9 +259,9 @@ async function summarize(before, after, requests, lock, options) {
     if (old) touchedIds.add(old.pakku_id);
   }
   const seen = new Set(), changes = [];
-  function record(kind, direct, old, current) {
+  function record(kind, direct, old, current, sync) {
     const a = describeLockedProject(old), b = describeLockedProject(current);
-    changes.push({ kind, direct, name: (b ?? a).name, before: a, after: b });
+    changes.push({ kind, direct, name: (b ?? a).name, before: a, after: b, ...(sync && { sideSync: sync }) });
   }
   for (const project of after.byId.values()) {
     const old = previousProject(project, before);
@@ -253,14 +278,18 @@ async function summarize(before, after, requests, lock, options) {
     if (old.files?.some(file => !project.files?.some(next => next.type === file.type))) {
       throw new Error('更新会丢失原有平台的发布文件，请核对两端版本：' + projectLabel(old));
     }
+    const sync = sideSync(config, old, project);
     if (!closure.has(project)) {
       const { pakku_links: prev = [], ...oldCore } = old;
       const { pakku_links: next = [], ...nextCore } = project;
+      // Pakku reapplies project settings even during an unrelated add or rm.
+      // Adjust only the expected side, leaving all other fields and links checked.
+      if (sync) oldCore.side = sync.to;
       const links = new Set([...prev, ...next]);
       if (!isDeepStrictEqual(oldCore, nextCore) || [...links].some(id =>
         prev.includes(id) !== next.includes(id) && !touchedIds.has(id))) throw new Error('Pakku 改动了无关的原锁项目：' + old.pakku_id);
     }
-    record('update', selected.has(project), old, project);
+    record('update', selected.has(project), old, project, sync);
   }
   for (const old of before.byId.values()) {
     if (seen.has(old)) continue;
@@ -280,6 +309,7 @@ export async function runDependencyOperations(root, stagedTargetDir, operations,
     throw new Error('Pakku 依赖操作只能在实例的临时副本中执行');
   }
   const lockPath = await safePath(dir, 'pakku-lock.json');
+  const config = await readJson(await safePath(dir, 'pakku.json'));
   const original = await readJson(lockPath);
   const before = projectIndex(original);
   const requests = await planRequests(operations, resolveRelease, original, before);
@@ -321,7 +351,7 @@ export async function runDependencyOperations(root, stagedTargetDir, operations,
   const { projects: oldProjects, ...oldHeader } = original;
   const { projects: newProjects, ...newHeader } = current;
   if (!isDeepStrictEqual(oldHeader, newHeader)) throw new Error('Pakku 改动了锁文件中的实例或版本信息');
-  return summarize(before, projectIndex(current), requests, current, options);
+  return summarize(before, projectIndex(current), requests, current, config, options);
 }
 
 export function prepareDependencies(root, stagedTargetDir, operations, context) {

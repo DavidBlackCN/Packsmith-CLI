@@ -43,6 +43,7 @@ async function fixture(t, initial = [], platforms = { modrinth: exact }, target 
     pakku: { version: '1.5.0', sha256: hash('sha256', 'fixture'), url: 'https://example.test/pakku.jar' },
   }));
   const lockPath = path.join(dir, 'pakku-lock.json');
+  await fs.writeFile(path.join(dir, 'pakku.json'), JSON.stringify({ name: 'fixture', version: '1' }));
   const lock = { ...header, target, projects: initial };
   await fs.writeFile(lockPath, JSON.stringify(lock));
   const calls = [];
@@ -60,8 +61,31 @@ async function fixture(t, initial = [], platforms = { modrinth: exact }, target 
       return { code: 0, stdout: '', stderr: '' };
     } });
   }
-  return { root, run, calls, review };
+  return { root, run, calls, review, dir };
 }
+
+test('实机依赖预览按原锁别名和名称识别侧别同步，同批关联仍须指向所选项目', async t => {
+  const lib = { ...library(), aliases: ['core'], name: { modrinth: 'Shared Lib' } };
+  for (const key of ['core', 'sharedlib']) {
+    const { dir, run } = await fixture(t, [lib]);
+    await fs.writeFile(path.join(dir, 'pakku.json'), JSON.stringify({ projects: { [key]: { side: 'CLIENT' } } }));
+    const { changes } = await run([add], lock => {
+      Object.assign(lock.projects[0], { side: 'CLIENT', pakku_links: ['new'] });
+      lock.projects.push(selected());
+    });
+    assert.deepEqual(changes[0].sideSync, { from: 'BOTH', to: 'CLIENT', rules: [key], only: false });
+    assert.deepEqual(changes[0].after.links, ['new']);
+  }
+});
+
+test('不能用执行期间新增的项目规则解释侧别改动', async t => {
+  const { dir, run } = await fixture(t, [library()]);
+  await assert.rejects(run([add], async lock => {
+    await fs.writeFile(path.join(dir, 'pakku.json'), JSON.stringify({ projects: { L: { side: 'SERVER' } } }));
+    lock.projects[0].side = 'SERVER';
+    lock.projects.push(selected());
+  }), /无关的原锁项目/);
+});
 
 test('新增锁定已核对的发布文件，并在真实锁差异中区分显式和递归依赖', async t => {
   const { run, calls } = await fixture(t, [], { modrinth: { ...exact, release: {

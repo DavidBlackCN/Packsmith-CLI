@@ -141,7 +141,13 @@ export function printDependencyChanges(deps, write = console.log) {
     write('  ' + Object.entries(actions).map(([kind, action]) => action + ' ' + (counts.get(kind) ?? 0)).join('  '));
   }
   for (const change of deps) {
-    write('  ' + actions[change.kind] + (change.direct ? '直接依赖  ' : '连带依赖  ') + field(change.name));
+    const label = change.sideSync?.only ? '同步侧别' : actions[change.kind] + (change.direct ? '直接依赖' : '连带依赖');
+    write('  ' + label + '  ' + field(change.name));
+    if (change.sideSync) {
+      const { from, to, rules } = change.sideSync;
+      write('    ' + field(from ?? '未指定') + ' → ' + field(to) + '  ·  pakku.json  ' + rules.map(field).join('、'));
+      if (change.sideSync.only) continue;
+    }
     write('    原文件：' + describeRelease(change.before));
     write('    新文件：' + describeRelease(change.after));
   }

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { describeLockedProject, managedTypes, runDependencyOperations } from './apply-dependencies.mjs';
+import { describeLockedProject, managedTypes, projectRules, runDependencyOperations } from './apply-dependencies.mjs';
 import { publishChanges } from './apply-publish.mjs';
 import { validateMetadata } from './check.mjs';
 import { isCompatibleRelease, validReleaseFile } from './dependency-catalog.mjs';
@@ -9,21 +9,6 @@ import { run, sha256 } from './pakku.mjs';
 import { loadWorkspace, safePath } from './workspace.mjs';
 
 const lockFile = 'pakku-lock.json';
-
-function projectRules(config, project) {
-  // Pakku matches IDs, slugs and aliases literally, and ignores case and whitespace for display names.
-  const normalize = value => value.toLowerCase().replace(/\s/g, '');
-  const keys = new Set([...Object.values(project.id ?? {}).map(String), ...Object.values(project.slug ?? {})]);
-  const names = Object.values(project.name ?? {}).map(normalize);
-  let aliases = project.aliases ?? [];
-  const rules = [];
-  for (const [key, rule] of Object.entries(config.projects ?? {})) {
-    if (!keys.has(key) && !aliases.includes(key) && !names.includes(normalize(key))) continue;
-    rules.push({ ...rule, key });
-    aliases = rule.aliases ?? aliases;
-  }
-  return rules;
-}
 
 export async function readTargetMetadata(root, target) {
   const workspace = await loadWorkspace(root);

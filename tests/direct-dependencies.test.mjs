@@ -341,6 +341,33 @@ test('更新前核对配置，阻止连带替换已固定的依赖，取消解�
   assert.deepEqual(await fs.readdir(path.join(root, '.work')), []);
 });
 
+test('无关项目只接受配置明确且一致的侧别，不能夹带其他项目属性、文件或关联变动', async t => {
+  const prior = { ...project('lib'), side: 'SERVER', slug: { modrinth: 'lib-slug' } };
+  const { root, dir, command, lock } = await setup(t, [prior]);
+  const rule = { side: 'BOTH' };
+  for (const [projects, alter] of [
+    [{ other: rule }], [{ lib: {} }], [{ lib: { side: 'CLIENT' } }],
+    [{ lib: rule, 'lib-slug': { side: 'SERVER' } }],
+    [{ lib: { side: 'ANY' } }, p => { p.side = 'ANY'; }],
+    [{ lib: rule }, p => { delete p.side; }],
+    [{ lib: rule }, p => { p.files[0].hashes.sha512 = '0'.repeat(128); }],
+    [{ lib: rule }, p => { p.files[0].id = 'unknown'; }],
+    [{ lib: rule }, p => { p.pakku_links = ['unrelated']; }],
+    [{ lib: rule }, p => { p.pakku_id = 'changed'; }],
+    [{ lib: rule }, p => { p.aliases = ['changed']; }],
+    [{ lib: { ...rule, update_strategy: 'NONE' } }, p => { p.update_strategy = 'NONE'; }],
+  ]) {
+    await fs.writeFile(path.join(dir, 'pakku.json'), JSON.stringify({ name: 'Test', version: '1', projects }));
+    const execute = command(doc => {
+      doc.projects[0].side = 'BOTH';
+      alter?.(doc.projects[0]);
+      doc.projects.push(project());
+    });
+    await assert.rejects(prepareDirectDependencies(root, target, [add], { execute }), /无关的原锁项目/);
+    assert.deepEqual((await lock()).projects, [prior]);
+  }
+});
+
 test('手动更新不会隐式解除固定策略或丢失其他平台，跨平台项目留给手动核对', async t => {
   const old = project('MOD', 'V1');
   const update = { ...add, action: 'update', from: old.pakku_id };

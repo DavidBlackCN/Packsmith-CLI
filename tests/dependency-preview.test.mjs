@@ -63,8 +63,42 @@ async function fixture(t, groups = [[]], platform = 'modrinth') {
   };
   const prepare = (action, projects, options) => prepareDependencyPreviews(root, targets, action, projects,
     { fetchImpl, execute, curseforgeKey: 'fixture', ...options });
-  return { root, file, lock, targets, cached, prepare, workspace };
+  return { root, file, lock, targets, cached, prepare, workspace, execute };
 }
+
+test('26.2 和 26.3 增删更新其他项目时，C2ME 与 Simple Datapacks 按配置同步并随预览批准', async t => {
+  const c2me = { ...project('VSNURh3q'), slug: { modrinth: 'c2me-fabric' }, side: 'SERVER' };
+  const simple = { ...project('Re6xQ62Z'), name: { modrinth: 'Simple Datapacks' }, side: 'SERVER' };
+  const projects = { 'c2me-fabric': { side: 'BOTH' }, Re6xQ62Z: { side: 'BOTH' } };
+  for (const action of ['add', 'remove', 'update']) {
+    const prior = [c2me, simple, ...(action === 'add' ? [] : [project('Map')])];
+    const f = await fixture(t, [prior, prior]);
+    for (const i of [0, 1]) {
+      await fs.writeFile(f.file(i, 'pakku.json'), JSON.stringify({ name: 'Test', version: '1', projects }));
+    }
+    const rows = await f.prepare(action, [item], { execute: async (java, args, options) => {
+      const result = await f.execute(java, args, options);
+      const file = path.join(options.cwd, 'pakku-lock.json');
+      const lock = JSON.parse(await fs.readFile(file));
+      for (const p of lock.projects.slice(0, 2)) p.side = 'BOTH';
+      await fs.writeFile(file, JSON.stringify(lock));
+      return result;
+    } });
+    for (const [i, row] of rows.entries()) {
+      assert.equal(row.status, 'ready', row.error);
+      assert.deepEqual((await f.lock(i)).projects, prior);
+      const { id, changes, diffPath } = row.preview;
+      assert.deepEqual(changes.map(c => [c.kind, c.direct]), [['update', false], ['update', false], [action, true]]);
+      assert.deepEqual(changes[0].sideSync, { from: 'SERVER', to: 'BOTH', rules: ['c2me-fabric'], only: true });
+      assert.deepEqual(changes[1].sideSync.rules, ['Re6xQ62Z']);
+      assert.match(await fs.readFile(diffPath, 'utf8'), /SERVER[\s\S]*BOTH/);
+      const output = apply(f.root, id);
+      assert.match(output, /同步侧别  Simple Datapacks\s+SERVER → BOTH.*pakku\.json.*Re6xQ62Z/);
+      assert.deepEqual((await f.lock(i)).projects, [{ ...c2me, side: 'BOTH' }, { ...simple, side: 'BOTH' },
+        ...(action === 'remove' ? [] : [project('Map', 'V2')])]);
+    }
+  }
+});
 
 test('指定发布 ID 逐实例预览，版本不适配时拒绝替换为最新版，仅批准成功的预览', async t => {
   const { root, targets, prepare, cached, lock } = await fixture(t, [[], []]);
