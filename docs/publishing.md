@@ -10,3 +10,5 @@
 `-dev.N` 版本使用 `dev`，其他预发布版本使用 `next`，正式版本使用 `latest`。模板锁定了具体版本，升级时一并提交 `package.json` 和 `pnpm-lock.yaml`。
 
 npm 的[可信发布者](https://docs.npmjs.com/trusted-publishers/)绑定 `DavidBlackCN/Packsmith-CLI` 的 `publish.yml`，只授予 `npm stage publish` 权限。无需配置 `NPM_TOKEN`。
+
+新建或重建授权后，须在[两天内完成首次发布](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry)。如果首次暂存报 `ENEEDAUTH`，先在 npm 的包设置中核对授权状态。若已过期，删除过期项，按上述设置重新授权，再在 GitHub Actions 重跑失败的任务即可。无需改版本号或移动标签。
