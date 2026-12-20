@@ -2,10 +2,11 @@ import { curseforgeRelease, modrinthRelease } from './review-platforms.mjs';
 
 const loaderIds = { forge: 1, cauldron: 2, liteloader: 3, fabric: 4, quilt: 5, neoforge: 6 };
 const userAgent = 'DavidBlackCN/Packsmith/3 (https://github.com/DavidBlackCN/Packsmith)';
-const modrinthTypes = new Map([['mod', 'MOD'], ['resourcepack', 'RESOURCE_PACK'], ['shader', 'SHADER']]);
-const curseforgeTypes = new Map([[6, 'MOD'], [12, 'RESOURCE_PACK'], [6552, 'SHADER']]);
-const curseforgeRoutes = new Map([['mc-mods', 6], ['texture-packs', 12], ['shaders', 6552]]);
-const extensions = new Map([['MOD', /\.jar$/i], ['RESOURCE_PACK', /\.zip$/i], ['SHADER', /\.zip$/i]]);
+export const dependencyKinds = { MOD: 'Mod', RESOURCE_PACK: '资源包', SHADER: '光影', DATA_PACK: '数据包' };
+const modrinthTypes = new Map([['mod', 'MOD'], ['resourcepack', 'RESOURCE_PACK'], ['shader', 'SHADER'], ['datapack', 'DATA_PACK']]);
+const curseforgeTypes = new Map([[6, 'MOD'], [12, 'RESOURCE_PACK'], [6552, 'SHADER'], [6945, 'DATA_PACK']]);
+const curseforgeRoutes = new Map([['mc-mods', 6], ['texture-packs', 12], ['shaders', 6552], ['data-packs', 6945]]);
+const extensions = new Map([['MOD', /\.jar$/i], ['RESOURCE_PACK', /\.zip$/i], ['SHADER', /\.zip$/i], ['DATA_PACK', /\.zip$/i]]);
 const slugPattern = /^[a-zA-Z0-9_-]+$/;
 
 function projectInput(platform, input) {
@@ -21,7 +22,7 @@ function projectInput(platform, input) {
       return { route: path[1], value: path[2] };
     }
   }
-  throw new Error('请输入所选平台的 Mod、资源包或光影项目主页链接');
+  throw new Error('请输入所选平台的 Mod、资源包、光影或数据包项目主页链接');
 }
 
 export function catalogQuery(platform, { fetchImpl = fetch, curseforgeKey = process.env.CURSEFORGE_API_KEY, signal } = {}) {
@@ -44,11 +45,15 @@ export function catalogQuery(platform, { fetchImpl = fetch, curseforgeKey = proc
   };
 }
 
-function modrinthProject(project, exact) {
+function modrinthProjects(project, exact) {
   const type = modrinthTypes.get(project.project_type);
   const id = exact ? project.id : project.project_id;
-  if (!type || !id || !/^[a-zA-Z0-9]+$/.test(id)) return null;
-  return { platform: 'modrinth', id, name: project.title, author: project.author, slug: project.slug, type, exact };
+  if (!type || !id || !/^[a-zA-Z0-9]+$/.test(id)) return [];
+  // Modrinth v2 can list both JAR and datapack releases under a single "mod" ID.
+  const tags = project.loaders ?? project.categories ?? [];
+  const datapack = type === 'MOD' && tags.includes('datapack');
+  const types = datapack ? (tags.some(tag => Object.hasOwn(loaderIds, tag)) ? ['MOD', 'DATA_PACK'] : ['DATA_PACK']) : [type];
+  return types.map(type => ({ platform: 'modrinth', id, name: project.title, author: project.author, slug: project.slug, type, exact }));
 }
 
 function curseforgeProject(project, exact) {
@@ -65,20 +70,20 @@ async function resolveProjects(platform, input, query, allowSearch) {
       const data = await query('/project/' + value, undefined, allowSearch && !route);
       if (data) {
         const type = modrinthTypes.get(route);
-        const result = modrinthProject(data, true);
-        if (!result || (type && result.type !== type)) throw new Error('该 Modrinth 项目不属于指定的 Mod、资源包或光影类别');
-        return [result];
+        const results = modrinthProjects(data, true).filter(p => !type || p.type === type);
+        if (!results.length) throw new Error('该 Modrinth 项目不属于指定的 Mod、资源包、光影或数据包类别');
+        return results;
       }
     }
     if (!allowSearch) return [];
     const facets = JSON.stringify([[...modrinthTypes.keys()].map(key => 'project_type:' + key)]);
     const { hits } = await query('/search', { query: value, facets, limit: 50 });
-    return hits.map(hit => modrinthProject(hit, false)).filter(Boolean);
+    return hits.flatMap(hit => modrinthProjects(hit, false));
   }
   if (!route && /^\d+$/.test(value)) {
     const { data } = await query('/mods/' + value);
     const project = curseforgeProject(data, true);
-    if (!project || project.id !== value) throw new Error('未找到对应的 Minecraft CurseForge Mod、资源包或光影项目');
+    if (!project || project.id !== value) throw new Error('未找到对应的 Minecraft CurseForge Mod、资源包、光影或数据包项目');
     return [project];
   }
   if (slugPattern.test(value)) {
@@ -95,7 +100,8 @@ async function resolveProjects(platform, input, query, allowSearch) {
 }
 
 export async function searchProjects(platform, input, options) {
-  return resolveProjects(platform, input, catalogQuery(platform, options), true);
+  const projects = await resolveProjects(platform, input, catalogQuery(platform, options), true);
+  return projects.filter(p => !options?.type || p.type === options.type);
 }
 
 export function validReleaseFile(platform, release) {
@@ -108,15 +114,16 @@ export function validReleaseFile(platform, release) {
 
 export function isCompatibleRelease(release, lock) {
   const type = release.projectType ?? 'MOD';
-  // Resource packs and shaders declare runtimes like minecraft or iris, independent of the instance mod loader.
-  return extensions.has(type) && release.gameVersions?.some(v => lock.mc_versions.includes(v)) === true &&
-    (type !== 'MOD' || release.loaders?.some(v => Object.hasOwn(lock.loaders, v)) === true);
+  if (!extensions.has(type) || !release.gameVersions?.some(v => lock.mc_versions.includes(v))) return false;
+  if (type === 'DATA_PACK') return release.loaders?.includes('datapack') === true;
+  return type !== 'MOD' || release.loaders?.some(v => Object.hasOwn(lock.loaders, v)) === true;
 }
 
 async function modrinthReleases(query, project, lock) {
   const versions = await query('/project/' + project.id + '/version', {
     game_versions: JSON.stringify(lock.mc_versions),
     ...(project.type === 'MOD' ? { loaders: JSON.stringify(Object.keys(lock.loaders)) } : {}),
+    ...(project.type === 'DATA_PACK' ? { loaders: '["datapack"]' } : {}),
   });
   const releases = [];
   for (const version of versions) {
@@ -146,6 +153,7 @@ async function curseforgeReleases(query, project, lock) {
               !Number.isSafeInteger(file.id) || file.id < 1 || file.isAvailable === false ||
               !file.gameVersions?.includes(gameVersion) || !file.hashes?.some(h => h.algo === 1 && h.value)) continue;
           const release = { ...curseforgeRelease(file), projectType: project.type,
+            ...(project.type === 'DATA_PACK' && { loaders: ['datapack'] }),
             gameVersions: file.gameVersions.filter(v => lock.mc_versions.includes(v)),
             date: file.fileDate, channel: ['', 'release', 'beta', 'alpha'][file.releaseType] };
           if (validReleaseFile('curseforge', release) && isCompatibleRelease(release, lock)) releases.set(file.id, release);
@@ -162,7 +170,13 @@ async function curseforgeReleases(query, project, lock) {
 export async function listCompatibleReleases(platform, input, lock, options) {
   const query = catalogQuery(platform, options);
   // Never search by name when resolving a locked ID or a user-selected project.
-  const projects = typeof input === 'string' ? await resolveProjects(platform, input, query, false) : [input];
+  const projects = typeof input === 'string' ? (await resolveProjects(platform, input, query, false))
+    .filter(p => !options?.type || p.type === options.type) : [input];
+  if (platform === 'modrinth' && projects.length > 1) {
+    const choices = await Promise.all(projects.filter(p => p.type !== 'MOD' || Object.keys(lock.loaders).length)
+      .map(p => listCompatibleReleases(platform, p, lock, options)));
+    return { id: projects[0].id, name: projects[0].name, type: 'MIXED', releases: choices.flatMap(c => c.releases) };
+  }
   if (projects.length !== 1) throw new Error(projects.length ? '存在多个同名项目，请先选择具体项目' : '未找到对应项目');
   const [project] = projects;
   const idPattern = platform === 'modrinth' ? /^[a-zA-Z0-9]+$/ : /^\d+$/;

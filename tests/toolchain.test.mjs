@@ -96,3 +96,29 @@ test('子进程原样收到参数和中文，非零退出码传给调用方', as
   assert.equal(result.stdout.trim(), value);
   assert.throws(() => requireSuccess(result), error => error.exitCode === 17);
 });
+
+test('服务端下载失败即使有导出成功行也拦截，按文件去重并保留其他诊断和退出码', () => {
+  const failure = "[serverpack profile] Failed to download '.\\build\\.cache\\serverpack\\mods\\Jade.jar'.";
+  const stdout = ["[modrinth profile] exported to 'demo.mrpack'", '??? FATAL ' + failure, '??? ' + failure,
+    failure.replace('Jade', 'Fabric'), "[serverpack profile] exported to 'demo.zip'"].join('\r\n');
+  for (const code of [0, 1, 17]) {
+    assert.throws(() => validateExportOutput({ code, stdout, stderr: 'HTTP 403' }), error => {
+      assert.equal(error.exitCode, code || 1);
+      assert.match(error.message, /服务端包.*2 个文件下载失败[\s\S]*Jade.jar[\s\S]*Fabric.jar[\s\S]*HTTP 403/);
+      assert.equal(error.message.match(/Jade.jar/g).length, 1);
+      assert.doesNotMatch(error.message, /\?\?\?|exported to/);
+      return true;
+    });
+  }
+});
+
+test('分段的子进程日志可在退出前显示，取消时停止等待并结束进程', { timeout: 5000 }, async () => {
+  const controller = new AbortController();
+  const script = "process.stdout.write('start'); setTimeout(() => console.log('ed'), 5); setInterval(() => {}, 1000)";
+  const lines = [];
+  await assert.rejects(run(process.execPath, ['-e', script], {
+    capture: true, buildSignal: controller.signal,
+    onLine(line) { lines.push(line); controller.abort(); },
+  }), { name: 'AbortError' });
+  assert.deepEqual(lines, ['started']);
+});

@@ -137,7 +137,8 @@ test('导入包的侧别与固定版本规则来自 pakku.json；移除保留规
   const config = JSON.stringify({ name: 'Imported', version: '1', projects: rules });
   await fs.writeFile(path.join(dir, 'pakku.json'), config);
   const { projects } = await listLockedMods(root, target);
-  assert.equal(projects[0].side, 'BOTH');
+  assert.equal(projects[0].side, 'CLIENT');
+  assert.equal(projects[0].lockSide, 'BOTH');
   assert.deepEqual(projects[0].rules, [{ key: 'MOD', ...rules.MOD }]);
   const remove = { action: 'remove', from: 'localMOD' };
   const preview = await prepareDirectDependencies(root, target, [remove], {
@@ -184,7 +185,7 @@ test('批量新增由用户分别选定版本，再一次核对两项变更', as
       assert.ok(chosen.length);
       assert.match(context, /pack/);
       if (chosen.length === 6) {
-        assert.deepEqual(labels, ['添加依赖', '检查更新', 'Mod', '资源包', '光影', '配置管理']);
+        assert.deepEqual(labels, ['添加依赖', '检查更新', 'Mod', '资源包', '光影', '数据包', '配置管理']);
         assert.match(context, /已锁定 0 个/);
       }
       if (chosen.length === 3) assert.equal(initialIndex, 1);
@@ -251,7 +252,7 @@ test('直接浏览锁内 Mod，指定其他版本后可原地移除；从版本�
       doc.projects = [project()];
     }
   }) });
-  assert.equal(queries, 2);
+  assert.equal(queries, 1);
   assert.deepEqual(approvals, []);
   assert.deepEqual((await lock()).projects, []);
 });
@@ -276,11 +277,12 @@ test('CurseForge 仅向官方主机发密钥，按模组 slug 查询、遍历匹
   await assert.rejects(listCompatibleReleases('curseforge','42',base,{fetchImpl:api,curseforgeKey:''}), /CURSEFORGE_API_KEY/);
 });
 
-test('资源包与光影按自己的类型锁定，采集 ZIP 时按种类和平台哈希对照', async t => {
+test('资源包、光影和数据包按各自类型锁定，采集 ZIP 时按种类和平台哈希对照', async t => {
   const { root, command, lock } = await setup(t);
   const game = path.join(root, 'game');
   const ops = [];
-  for (const [folder, projectType, loader] of [['resourcepacks', 'RESOURCE_PACK', 'minecraft'], ['shaderpacks', 'SHADER', 'iris']]) {
+  for (const [folder, projectType, loader] of [['resourcepacks', 'RESOURCE_PACK', 'minecraft'], ['shaderpacks', 'SHADER', 'iris'],
+    ['datapacks', 'DATA_PACK', 'datapack']]) {
     const bytes = Buffer.from(folder);
     const fileName = folder + '.zip';
     await fs.mkdir(path.join(game, folder), { recursive: true });
@@ -293,7 +295,7 @@ test('资源包与光影按自己的类型锁定，采集 ZIP 时按种类和平
     const r = ops[doc.projects.length].release;
     assert.deepEqual(args, ['add', 'prj', '--type', r.projectType, '--mr', r.projectId + ':V2']);
     const p = project(r.projectId);
-    Object.assign(p.files[0], { file_name: r.fileName, size: r.size, hashes: r.hashes, loaders: r.loaders });
+    Object.assign(p.files[0], { file_name: r.fileName, size: r.size, hashes: r.hashes, loaders: r.loaders, mc_versions: r.gameVersions });
     doc.projects.push({ ...p, type: r.projectType, side: 'CLIENT' });
   });
   const preview = await prepareDirectDependencies(root, target, ops, { execute });
@@ -301,16 +303,38 @@ test('资源包与光影按自己的类型锁定，采集 ZIP 时按种类和平
   assert.equal((await lock()).projects.length, 0);
   await applyDirectDependencies(root, target, preview);
   const { projects } = await listLockedDependencies(root, target);
-  assert.deepEqual(projects.map(p => [p.type, p.side]), [['RESOURCE_PACK', 'CLIENT'], ['SHADER', 'CLIENT']]);
+  assert.deepEqual(projects.map(p => [p.type, p.side]), [['RESOURCE_PACK', 'CLIENT'], ['SHADER', 'CLIENT'], ['DATA_PACK', 'CLIENT']]);
   await runIntake(root, game);
   const { items } = await reviewIntake(root, target, { offline: true });
-  assert.equal(items.length, 3);
+  assert.equal(items.length, 4);
   for (const { path, comparison } of items) {
     assert.equal(comparison.status, path.endsWith('other.zip') ? 'unmapped' : 'locked');
     if (comparison.status === 'locked') assert.match(comparison.recommendations[0].projectPath, /pakku-lock.json$/);
   }
   await assert.rejects(prepareDirectDependencies(root, target, [{ ...ops[0], action: 'update', from: projects[0].pakkuId,
     release: { ...ops[0].release, projectType: 'SHADER' } }], { execute }), /依赖类型/);
+});
+
+test('数据包拒绝错误的锁内类型、哈希、加载器、游戏版本和缺失的前置，不使用 Fabric 例外', async t => {
+  const { root, command, lock } = await setup(t);
+  const zip = { ...release, projectType: 'DATA_PACK', loaders: ['datapack'], fileName: 'world.zip' };
+  for (const mutate of [
+    p => { p.type = 'MOD'; },
+    p => { p.files[0].hashes = { sha512: 'c'.repeat(128) }; },
+    p => { p.files[0].loaders = ['fabric']; },
+    p => { p.files[0].mc_versions = ['1.20.1']; },
+    p => { p.files[0].required_dependencies = ['lost']; },
+  ]) {
+    const execute = command(doc => {
+      const p = { ...project(), type: 'DATA_PACK' };
+      Object.assign(p.files[0], { file_name: zip.fileName, loaders: zip.loaders, mc_versions: zip.gameVersions });
+      mutate(p);
+      doc.projects.push(p);
+    });
+    await assert.rejects(prepareDirectDependencies(root, target, [{ ...add, release: zip }], { execute }),
+      /未锁定|缺少必需依赖/);
+    assert.deepEqual((await lock()).projects, []);
+  }
 });
 
 test('更新前核对配置，阻止连带替换已固定的依赖，取消解析后清理副本', async t => {

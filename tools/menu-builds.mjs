@@ -5,6 +5,7 @@ import { checkTarget } from './lib/check.mjs';
 import { printBuild, printCheck } from './lib/command-output.mjs';
 import { field } from './lib/terminal.mjs';
 import { readJson, safePath } from './lib/workspace.mjs';
+import { MenuCancelled } from './menu-ui.mjs';
 
 // A build becomes visible only after its .pending-* directory is renamed.
 async function showLatest(root, target, ui) {
@@ -93,17 +94,30 @@ async function runTargets(root, targets, ui, checking, batch) {
   const succeeded = [], failed = [], outputs = [];
   for (const [index, target] of targets.entries()) {
     const progress = batch ? (index + 1) + '/' + targets.length + '  ' : '';
-    ui.status('progress', progress + '正在' + verb + ' ' + target.id);
+    const title = progress + '正在' + verb + ' ' + target.id;
+    const task = checking ? checkTarget : build;
     try {
-      if (checking) printCheck(target, await checkTarget(root, target), ui.write);
+      let result;
+      if (ui.progress) {
+        result = await ui.progress(title, (buildSignal, report) => task(root, target, {
+          buildSignal, onStage: stage => report(progress + stage),
+        }), { instance: target.id });
+        if (!result) {
+          ui.status('info', '已取消' + verb + ' ' + target.id);
+          break;
+        }
+      } else {
+        ui.status('progress', title);
+        result = await task(root, target);
+      }
+      if (checking) printCheck(target, result, ui.write);
       else {
-        const result = await build(root, target);
         printBuild(target, result, ui.write);
         outputs.push(target.id + '  ' + field(result.out));
       }
       succeeded.push(target.id);
     } catch (error) {
-      if (!batch) throw error;
+      if (!batch || error instanceof MenuCancelled) throw error;
       failed.push(target.id);
       ui.error(target.id + '：' + error.message);
     }

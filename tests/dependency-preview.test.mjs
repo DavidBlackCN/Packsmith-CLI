@@ -9,6 +9,8 @@ import { strToU8, zipSync } from 'fflate';
 import { confirmRuntime } from '../tools/menu-dependencies.mjs';
 import { dependencyReviewText } from '../tools/lib/command-output.mjs';
 import { applyDependencyPreview, prepareDependencyPreviews } from '../tools/lib/dependency-preview.mjs';
+import { compareDependencies, describeComparison } from '../tools/lib/multi-dependencies.mjs';
+import { assessMigration } from '../tools/lib/target-migration.mjs';
 import { sha256 } from '../tools/lib/pakku.mjs';
 
 const hashes = { sha512: 'a'.repeat(128), sha1: 'b'.repeat(40) };
@@ -65,6 +67,58 @@ async function fixture(t, groups = [[]], platform = 'modrinth') {
     { fetchImpl, execute, curseforgeKey: 'fixture', ...options });
   return { root, file, lock, targets, cached, prepare, workspace, execute };
 }
+
+test('Higher Heights 数据包按发布 ID 预览、确认、检查更新、跨实例对照、迁移评估和移除', async t => {
+  const id = 'neXxXU3U', type = 'DATA_PACK';
+  const input = { ...item, type, id, name: 'Higher Heights' };
+  const f = await fixture(t, [[], [project(id)]]);
+  const config = { name: 'Higher', version: '1', projects: { [id]: { side: 'CLIENT' } } };
+  await fs.writeFile(f.file(0, 'pakku.json'), JSON.stringify(config));
+  const fetchImpl = async url => {
+    assert.equal(url.searchParams.get('loaders'), '["datapack"]');
+    const [mc] = JSON.parse(url.searchParams.get('game_versions'));
+    return Response.json(['V2', 'V1'].map(v => ({ id: v, project_id: id, game_versions: [mc], loaders: ['datapack'],
+      version_type: 'release', date_published: v === 'V2' ? '2026-04-01' : '2026-01-01',
+      files: [{ filename: v + '-' + mc + '.zip', hashes, size: 16 }] })));
+  };
+  const run = async (action, projects, options = {}) => {
+    const [result] = await prepareDependencyPreviews(f.root, [f.targets[0]], action, projects, {
+      fetchImpl, execute: async (java, args, opts) => {
+        const result = await f.execute(java, args, opts);
+        if (args.includes('rm')) return result;
+        assert.ok(args.includes('DATA_PACK'));
+        const file = path.join(opts.cwd, 'pakku-lock.json');
+        const doc = JSON.parse(await fs.readFile(file));
+        const [p] = doc.projects;
+        p.type = type;
+        p.side = 'SERVER';
+        Object.assign(p.files[0], { file_name: p.files[0].id + '-26.2.zip', loaders: ['datapack'], mc_versions: ['26.2'] });
+        await fs.writeFile(file, JSON.stringify(doc));
+        return result;
+      }, ...options,
+    });
+    assert.equal(result.status, 'ready', result.error);
+    return result.preview;
+  };
+  const first = await run('add', [{ ...input, releaseId: 'V1' }]);
+  assert.equal(first.changes[0].after.side, 'CLIENT');
+  assert.equal(first.changes[0].after.lockSide, 'SERVER');
+  assert.deepEqual((await f.lock(0)).projects, []);
+  assert.match(apply(f.root, first.id), /数据包.*CLIENT.*SERVER.*V1-26.2.zip/);
+  const next = await run('update', [], { updateAll: true });
+  assert.equal(next.changes[0].after.files[0].fileId, 'V2');
+  await applyDependencyPreview(f.root, f.targets[0], next.id);
+  const { rows, instances } = await compareDependencies(f.root, f.targets);
+  assert.deepEqual(rows.map(row => row.type), ['DATA_PACK', 'MOD']);
+  assert.deepEqual(describeComparison(rows[0], instances).missingIn, ['t1']);
+  const assessment = await assessMigration(f.root, f.targets[0], { mc: '26.4', loader: 'quilt', loaderVersion: '1' }, { fetchImpl });
+  assert.equal(assessment.available[0].release.fileName, 'V2-26.4.zip');
+  assert.equal(assessment.available[0].project.side, 'CLIENT');
+  const removed = await run('remove', [input]);
+  await applyDependencyPreview(f.root, f.targets[0], removed.id);
+  assert.deepEqual((await f.lock(0)).projects, []);
+  assert.deepEqual(JSON.parse(await fs.readFile(f.file(0, 'pakku.json'))), config);
+});
 
 test('26.2 和 26.3 增删更新其他项目时，C2ME 与 Simple Datapacks 按配置同步并随预览批准', async t => {
   const c2me = { ...project('VSNURh3q'), slug: { modrinth: 'c2me-fabric' }, side: 'SERVER' };

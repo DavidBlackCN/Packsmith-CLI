@@ -116,6 +116,44 @@ test('名称保留空格，重名时显示作者、平台和类型，资源包�
   assert.deepEqual(await read(), [project('PACK', 'RESOURCE_PACK', 'stable'), project('LIGHT', 'SHADER', 'stable')]);
 });
 
+test('同一项目从 Mod 版本页返回后改选数据包，刷新版本列表并仅添加 ZIP', async t => {
+  const { root, execute, commands } = await setup(t);
+  const fetchImpl = async url => {
+    if (!url.pathname.endsWith('/version')) return Response.json({ project_type: 'mod', id: 'HH', title: 'Higher Heights',
+      loaders: ['fabric', 'datapack'] });
+    const [loader] = JSON.parse(url.searchParams.get('loaders'));
+    const type = loader === 'datapack' ? 'DATA_PACK' : 'MOD';
+    return Response.json([{ ...release('HH', type), loaders: [loader] }]);
+  };
+  let home = 0, choices = 0;
+  await menuDependencies(root, target, {
+    ask: () => 'HH', status() {}, write() {}, error: reason => assert.fail(reason),
+    choose(title, labels, { section, descriptions }) {
+      if (section === 'INST DEPS') {
+        if (!home++) return 0;
+        assert.match(descriptions[labels.indexOf('数据包')].detail, /已锁定 1/);
+        return null;
+      }
+      if (section === 'DEP RESULTS') {
+        assert.deepEqual(labels, ['Higher Heights  ·  Mod', 'Higher Heights  ·  数据包']);
+        return choices++;
+      }
+      assert.equal(section, 'DEP RELEASE');
+      assert.match(descriptions[0].detail, choices === 1 ? /\.jar$/ : /\.zip$/);
+      return choices === 1 ? null : 0;
+    },
+    confirm: () => true,
+  }, () => true, { fetchImpl, execute: async (java, args, opts) => {
+    const result = await execute(java, args, opts);
+    const file = path.join(opts.cwd, 'pakku-lock.json');
+    const lock = JSON.parse(await fs.readFile(file));
+    Object.assign(lock.projects[0].files[0], { mc_versions: ['1.21.1'], loaders: ['datapack'] });
+    await fs.writeFile(file, JSON.stringify(lock));
+    return result;
+  } });
+  assert.deepEqual(commands.map(c => c.type), ['DATA_PACK']);
+});
+
 test('180 项实例跳过固定项，分开报告查询失败、无适配与日期不明，取消后按新选择重新预览', async t => {
   const projects = Array.from({ length: 180 }, (_, i) => project('p' + i, types[i % 3]));
   projects[4] = project('p4', types[1], 'beta');

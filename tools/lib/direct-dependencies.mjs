@@ -1,11 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { describeLockedProject, managedTypes, projectRules, runDependencyOperations } from './apply-dependencies.mjs';
+import { describeLockedProject, managedTypes, runDependencyOperations } from './apply-dependencies.mjs';
 import { publishChanges } from './apply-publish.mjs';
 import { validateMetadata } from './check.mjs';
 import { isCompatibleRelease, validReleaseFile } from './dependency-catalog.mjs';
-import { run, sha256 } from './pakku.mjs';
+import { projectRules, run, sha256 } from './pakku.mjs';
 import { loadWorkspace, safePath } from './workspace.mjs';
 
 const lockFile = 'pakku-lock.json';
@@ -25,8 +25,10 @@ export async function readTargetMetadata(root, target) {
 
 export function describeDependencies(config, lock) {
   return (lock.projects ?? []).filter(p => managedTypes.includes(p.type))
-    .map(p => ({ ...describeLockedProject(p), slugs: p.slug ?? {}, updateStrategy: p.update_strategy,
-      rules: projectRules(config, p) }));
+    .map(p => {
+      const rules = projectRules(config, p);
+      return { ...describeLockedProject(p, config, rules), slugs: p.slug ?? {}, updateStrategy: p.update_strategy, rules };
+    });
 }
 
 export async function listLockedDependencies(root, target) {

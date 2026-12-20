@@ -24,7 +24,8 @@ export async function compareDependencies(root, targets) {
         }
       }
       instances.push({ target, ...state, index });
-      for (const [identity, { platform, id, project }] of index) {
+      for (const [base, { platform, id, project }] of index) {
+        const identity = base + ':' + project.type;
         if (!rows.has(identity)) rows.set(identity, { platform, id, name: project.name, type: project.type, entries: [] });
         rows.get(identity).entries.push({ target, project });
       }
@@ -72,6 +73,11 @@ async function resolveOperations(instance, action, selected, issues, options, re
     const existing = index.get(key(input))?.project;
     const { platform, releaseId } = input;
     const name = existing?.name ?? input.name ?? input.id;
+    if (existing && input.type && input.type !== existing.type) {
+      if (releaseId) throw new Error(name + ' 已锁定为另一类型：' + existing.type);
+      issues.push(projectIssue(existing, '已跳过', '同一项目已锁定为另一类型：' + existing.type));
+      continue;
+    }
     if (action === 'add' && existing) {
       if (releaseId && !existing.files.some(f => f.platform === platform && f.fileId === releaseId)) {
         throw new Error(name + ' 已锁定其他版本，请用 update 指定发布文件');
@@ -117,7 +123,7 @@ async function resolveOperations(instance, action, selected, issues, options, re
 export async function prepareMultiDependencies(root, comparison, action, projects, options = {}) {
   if (options.updateAll && (action !== 'update' || projects.length)) throw new Error('全部更新不能与其他操作同时使用');
   if (!['add', 'update', 'remove'].includes(action) || (!projects.length && !options.updateAll)) throw new Error('请选择依赖及其操作');
-  const selected = [...new Map(projects.map(p => [key(p), p])).values()];
+  const selected = [...new Map(projects.map(p => [key(p) + ':' + p.type, p])).values()];
   const results = [];
   const dispose = () => Promise.all(results.map(result => result.preview?.dispose()));
   try {

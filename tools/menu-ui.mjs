@@ -104,7 +104,7 @@ export function createMenuUi({ input = process.stdin, output = process.stdout, s
       ascii: !keyboard, color: keyboard && style.color };
   }
 
-  async function progress(title, action) {
+  async function progress(title, action, { instance = target } = {}) {
     const { signal, reader } = current();
     if (!keyboard) {
       write(style.progress(field(title)));
@@ -116,7 +116,9 @@ export function createMenuUi({ input = process.stdin, output = process.stdout, s
     }
     const cancelled = new AbortController();
     const finished = new AbortController();
-    const prompt = () => renderProgress({ title, target, ...screen() }) + '\n';
+    const start = Date.now();
+    const prompt = () => renderProgress({ title, target: instance,
+      elapsed: Math.floor((Date.now() - start) / 1000), ...screen() }) + '\n';
     const task = AbortSignal.any([signal, cancelled.signal]);
     function report(text) {
       if (task.aborted || finished.signal.aborted) return;
@@ -135,6 +137,7 @@ export function createMenuUi({ input = process.stdin, output = process.stdout, s
       }
     }
     const listening = listen().catch(error => cancelled.abort(error));
+    const timer = setInterval(() => report(title), 1000);
     try {
       const result = await action(task, report);
       return task.aborted ? null : result;
@@ -142,6 +145,7 @@ export function createMenuUi({ input = process.stdin, output = process.stdout, s
       if (!task.aborted) throw error;
       return null;
     } finally {
+      clearInterval(timer);
       finished.abort();
       await listening;
       if (signal.aborted) throw new MenuCancelled();

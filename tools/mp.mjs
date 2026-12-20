@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import pkg from '../package.json' with { type: 'json' };
 import { parseArgs } from 'node:util';
-import { printBootstrap, printBuild, printCheck, printIntake, printReview, printSelection, printTargets } from './lib/command-output.mjs';
+import { printBootstrap, printBuild, printCheck, printIntake, printReview, printSelection, printTargets, withStageLog } from './lib/command-output.mjs';
 import { bootstrap } from './lib/pakku.mjs';
 import { reviewDirectory } from './lib/review-records.mjs';
 import { field, multiline, terminal } from './lib/terminal.mjs';
@@ -105,7 +105,9 @@ async function main(args) {
     if (!values.json && !preparing && values.prepared) {
       console.log(terminal().muted('正在处理实例 ' + field(target.id) + ' 的已批准预览 ' + field(values.prepared)));
     }
-    const result = preparing ? await selection.prepareSelection(root, target, values.feature) : await selection.applyPrepared(root, target, values.prepared);
+    const apply = onStage => selection.applyPrepared(root, target, values.prepared, onStage);
+    const result = preparing ? await selection.prepareSelection(root, target, values.feature) :
+      values.json ? await apply() : await withStageLog(apply);
     if (values.json) {
       console.log(JSON.stringify(preparing ? result : { id: values.prepared, ...result }, null, 2));
       return;
@@ -128,12 +130,12 @@ async function main(args) {
   }
   if (command === 'check') {
     const { checkTarget } = await import('./lib/check.mjs');
-    printCheck(target, await checkTarget(root, target));
+    printCheck(target, await withStageLog(onStage => checkTarget(root, target, { onStage })));
     return;
   }
   const { build } = await import('./lib/build.mjs');
   console.log(terminal().muted('正在构建实例 ' + field(target.id) + '。'));
-  printBuild(target, await build(root, target));
+  printBuild(target, await withStageLog(onStage => build(root, target, { onStage })));
 }
 
 try {

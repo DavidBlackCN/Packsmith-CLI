@@ -219,6 +219,22 @@ test('任务进度原位更新，消费额外回车，完成和出错时都释�
   assert.equal(await confirmation, false);
 });
 
+test('Pakku 没有新输出时仍逐秒更新耗时，结束后停止刷新，批量任务显示实际实例', async t => {
+  const { ui, transcript } = terminal(t, true, { NO_COLOR: '1' });
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'] });
+  ui.setTarget('current');
+  await ui.progress('正在构建', async (_, report) => {
+    report('等待服务端包');
+    t.mock.timers.tick(1000);
+    assert.match(transcript(), /实例 +other[\s\S]*已用时 0:01[\s\S]*等待服务端包/);
+    t.mock.timers.tick(61000);
+    assert.match(transcript(), /已用时 1:02/);
+  }, { instance: 'other' });
+  const before = transcript();
+  t.mock.timers.tick(2000);
+  assert.equal(transcript(), before);
+});
+
 test('纯文本进度不打印终端按键，stdin 关闭时通知任务退出', async t => {
   const { ui, input, transcript } = terminal(t, true, { TERM: 'dumb' });
   const job = ui.progress('正在查询', signal => new Promise(resolve => {

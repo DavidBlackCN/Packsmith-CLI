@@ -1,4 +1,6 @@
 import { isBackupPath, personalConfigHint } from './intake-configs.mjs';
+import { dependencyKinds as projectTypes } from './dependency-catalog.mjs';
+import { distributionSide } from './pakku.mjs';
 export { compareScans } from './intake-sources.mjs';
 
 export const intakeKinds = new Map([
@@ -12,18 +14,17 @@ const statuses = {
 };
 const sides = { common: '公共', client: '客户端', server: '服务端' };
 const platforms = { modrinth: 'Modrinth', curseforge: 'CurseForge' };
-const projectTypes = { MOD: 'Mod', RESOURCE_PACK: '资源包', SHADER: '光影' };
 export const changeNames = {
   added: '新增', changed: '修改', removed: '本次未见', enabled: '启用', disabled: '禁用',
   version: '版本变化', renamed: '改名', copies: '副本变化',
 };
 
-export function missingLockedProjects(lock, items) {
+export function missingLockedProjects(lock, items, config = {}) {
   const matched = new Set(items.flatMap(item => item.comparison.lockMatches ?? []).map(match => match.pakkuId));
   return (lock.projects ?? []).filter(p => Object.hasOwn(projectTypes, p.type) && !matched.has(p.pakku_id))
     .map(p => ({
       pakkuId: p.pakku_id, name: Object.values(p.name ?? p.slug ?? {})[0] ?? p.pakku_id,
-      type: p.type, side: p.side ?? 'BOTH', files: (p.files ?? []).map(f => f.file_name),
+      type: p.type, side: distributionSide(config, p), files: (p.files ?? []).map(f => f.file_name),
     }));
 }
 

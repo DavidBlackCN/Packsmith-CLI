@@ -13,6 +13,8 @@ pnpm menu
 
 模板已声明 CLI 依赖。选 **检查与构建 → 构建当前实例**，按提示下载并校验 Pakku，即可在 `dist/` 下找到示例整合包。
 
+只做客户端包时，在 `workspace.json` 中将该实例的 `artifacts` 设为 `["modrinth"]`。如果没有服务端专用依赖或覆盖文件，构建会跳过服务端 ZIP 和相应的下载，保留两端共用的 Mod。若 MRPACK 需要服务端专用内容，Pakku 1.5.0 会同时导出服务端包。菜单显示当前阶段和已用时间，按 Esc 可取消本次检查或构建。
+
 ## 在已有工程中安装开发版
 
 在已有的 Packsmith v3 工程中，使用 `dev` 标签安装开发版。`--save-exact` 会把这次安装的版本固定在工程中。
@@ -25,7 +27,7 @@ pnpm exec packsmith targets
 
 以下示例使用模板中的命令别名。运行 `pnpm mp help` 查看参数。多实例工程可用 `--target <ID>` 指明要操作的实例。
 
-在工作台的 **管理当前实例** 中可以添加、更新或移除 Mod、资源包和光影。查询 CurseForge 需要设置环境变量 `CURSEFORGE_API_KEY`。
+在工作台的 **管理当前实例** 中可以添加、更新或移除 Mod、资源包、光影和数据包。查询 CurseForge 需要设置环境变量 `CURSEFORGE_API_KEY`。
 
 ## 从实机挑选改动
 
@@ -58,7 +60,7 @@ pnpm review --target fabric-1.21.1
 
 ## 维护多个版本
 
-- **管理工程 → 多实例依赖**（至少两个实例）先勾选要比较的实例。按平台项目 ID 对照 Mod、资源包和光影，可给缺少某项目的实例补装，也可以批量添加、更新或移除。Pakku 在各自的副本中解析，最后只勾选需要写入的实例。某个实例失败时，其他实例已经写入的变更会保留。
+- **管理工程 → 多实例依赖**（至少两个实例）先勾选要比较的实例。按平台项目 ID 和类型对照依赖，可给缺少某项目的实例补装，也可以批量添加、更新或移除。Pakku 在各自的副本中解析，最后只勾选需要写入的实例。某个实例失败时，其他实例已经写入的变更会保留。
 - **管理工程 → 从旧实例创建新版**沿用原包名称、整合包版本和产物格式。输入新实例 ID、Minecraft 版本、加载器及其版本。按新组合重新查询兼容稳定版，缺少适配的依赖和需要手动处理的设置会单列。配置、脚本和本地资源默认不勾选。确认后，新实例登记到 `workspace.json`，旧实例继续保留。
 
 在**检查与构建**中导出新版供实机测试。决定停止维护旧版后，选**管理工程 → 停止维护实例**移除登记，旧目录仍可重新登记。
@@ -84,6 +86,8 @@ pnpm mp deps remove --project gvQqBUqZ --target fabric-1.21.1
 ```
 
 可重复指定 `--project` 和 `--target`。省略目标时，变更只针对默认或唯一实例。`--json` 在 `results` 中分别给出各实例的 `ready`、`skipped` 或 `failed` 状态。部分项目查询失败时命令返回非零退出码，检查每个实例的 `issues` 和已有的预览。核对 `preview.diffPath` 及直接、连带依赖，按批准的 `preview.id` 运行 `pnpm mp deps apply --prepared <编号>`。一次只写入对应实例的 `pakku-lock.json`，构建另行执行。
+
+同一项目可以同时提供 Mod 和数据包。例如在 26.3 实例中，用 `pnpm mp deps search neXxXU3U --type datapack --target client-26.3` 查 Higher Heights 的 ZIP，再用 `pnpm mp deps add --project neXxXU3U --type datapack --release b4hOE2mV --target client-26.3` 预览 4064 版本。更新和迁移沿用锁中的类型。检查文件名，避免误选其他高度。要预置到客户端，在 `pakku.json` 的 `projects` 下合并 `"neXxXU3U": { "side": "CLIENT" }`。安装包会下载到 `datapacks/`，玩家仍需按实例的加载方式启用它。
 
 Fabric 实例遇到 Modrinth 依赖声明冲突时，预览会下载相关 JAR，校验哈希并读取 `fabric.mod.json`。在 `preview.reviews` 中，`skip-loader` 说明为什么跳过其他加载器的前置，`confirm-version` 列出平台指定版本、候选版本和 JAR 允许的范围。核对并同意本次预览里的所有版本差异后，运行 `pnpm mp deps apply --prepared <编号> --accept-runtime`。锁文件或配置变动后需重新预览。缺失适用前置、版本不兼容或证据不足时无法确认写入。
 

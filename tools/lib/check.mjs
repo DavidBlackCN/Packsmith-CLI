@@ -90,7 +90,10 @@ export async function inspectTarget(root, target) {
 }
 
 export async function checkTarget(root, target, options = {}) {
+  options.onStage?.('检查配置、锁文件和覆盖资源');
   const info = await inspectTarget(root, target);
+  options.buildSignal?.throwIfAborted();
+  options.onStage?.('Pakku 正在读取实例依赖');
   const result = requireSuccess(await pakku(root, info.dir, ['ls'], { ...options, capture: true }));
   // Pakku 1.5.0 may report a parse error with exit code zero.
   if (!/Projects total: \d+/.test(result.stdout)) throw new Error(`Pakku 无法读取工程: ${result.stdout}\n${result.stderr}`);

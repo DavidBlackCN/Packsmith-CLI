@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { inspectArchive } from './archive.mjs';
 import { checkTarget, inspectTarget } from './check.mjs';
-import { exportPakku, run, sha256, verifiedTool } from './pakku.mjs';
+import { distributionSide, exportPakku, run, sha256, verifiedTool } from './pakku.mjs';
 import { filesUnder, safePath } from './workspace.mjs';
 
 function verifyOverrides(entries, kind, { mapping, hashes }) {
@@ -50,8 +50,19 @@ function fingerprint(hashes, tool) {
   return sha256(JSON.stringify({ hashes, pakku: tool.sha256 }));
 }
 
+function needsServer(target, { mapping, config, lock }) {
+  if (target.artifacts.includes('serverpack')) return true;
+  // Pakku 1.5.0 --no-server also strips server-only content from MRPACK.
+  if (!target.artifacts.includes('modrinth')) return false;
+  if (mapping.some(item => item.side === 'server')) return true;
+  return (lock.projects ?? []).some(project => distributionSide(config, project) === 'SERVER');
+}
+
 export async function build(root, target, options = {}) {
   const info = await checkTarget(root, target, options);
+  const { onStage, buildSignal } = options;
+  const noServer = !needsServer(target, info);
+  onStage?.('准备构建副本 · ' + info.source.length + ' 个文件');
   const loaders = Object.fromEntries(Object.entries(info.lock.loaders).map(([name, version]) => [
     ({ fabric: 'fabric-loader', quilt: 'quilt-loader' })[name] ?? name, version,
   ]));
@@ -61,14 +72,20 @@ export async function build(root, target, options = {}) {
   await fs.mkdir(workRoot, { recursive: true });
   const work = await fs.mkdtemp(path.join(workRoot, `${target.id}-`));
   for (const file of info.source) {
+    buildSignal?.throwIfAborted();
     const bytes = await fs.readFile(await safePath(info.dir, file));
     if (sha256(bytes) !== info.hashes[file]) throw new Error('复制期间源文件发生变化: ' + file);
     const dest = path.join(work, file);
     await fs.mkdir(path.dirname(dest), { recursive: true });
     await fs.writeFile(dest, bytes, { flag: 'wx' });
   }
-  await exportPakku(root, work, options);
+  buildSignal?.throwIfAborted();
+  onStage?.('Pakku 正在导出 ' + info.lock.target + (noServer ? ' · 跳过服务端包' :
+    target.artifacts.includes('serverpack') ? ' 和服务端包 · 可能需要下载依赖' : ' · 保留服务端内容，Pakku 会同时生成服务端包'));
+  await exportPakku(root, work, { ...options, noServer });
 
+  buildSignal?.throwIfAborted();
+  onStage?.('校验归档、版本和覆盖资源');
   const found = (await filesUnder(work)).filter(file =>
     file.startsWith('build/') && !file.startsWith('build/.cache/') && /\.(mrpack|zip)$/.test(file));
   const artifacts = [];
@@ -95,6 +112,8 @@ export async function build(root, target, options = {}) {
       ? `${kind}-${basename}` : basename;
     artifacts.push({ source, bytes, kind, name, sha256: sha256(bytes), size: bytes.length });
   }
+  buildSignal?.throwIfAborted();
+  onStage?.('复核源文件，生成构建报告和校验清单');
   const current = await inspectTarget(root, target);
   if (fingerprint(current.hashes, await verifiedTool(root)) !== sourceFingerprint) {
     throw new Error('构建期间源文件或工具链发生变化，请重新构建');
@@ -115,6 +134,7 @@ export async function build(root, target, options = {}) {
     missing: [], uncollected: found.filter(file => !artifacts.some(item => item.source === file)), mapping: info.mapping,
   };
 
+  buildSignal?.throwIfAborted();
   const outRoot = await safePath(root, `dist/${target.id}`);
   await fs.mkdir(outRoot, { recursive: true });
   const pending = await fs.mkdtemp(path.join(outRoot, '.pending-'));
@@ -125,6 +145,7 @@ export async function build(root, target, options = {}) {
   await fs.writeFile(path.join(pending, 'build-report.json'), reportText);
   const sums = [...artifacts.map(item => `${item.sha256}  ${item.name}`), `${sha256(reportText)}  build-report.json`];
   await fs.writeFile(path.join(pending, 'SHA256SUMS'), sums.join('\n') + '\n');
+  buildSignal?.throwIfAborted();
   await fs.rename(pending, out);
   return { out, report };
 }

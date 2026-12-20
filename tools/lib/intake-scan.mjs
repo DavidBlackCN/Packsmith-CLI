@@ -154,7 +154,7 @@ async function readCandidate(source, candidate, buffer, stats, jarCache) {
       }
       return { item };
     }
-    const archive = ['resourcepack', 'shaderpack'].includes(item.kind) && /\.zip$/i.test(item.path);
+    const archive = ['resourcepack', 'shaderpack', 'datapack'].includes(item.kind) && /\.zip$/i.test(item.path);
     const hashes = (archive ? ['sha256', 'sha1', 'sha512'] : ['sha256']).map(name => [name, createHash(name)]);
     const reviewText = item.kind !== 'config' && item.size <= maxTextSize && textExtension.test(item.path);
     let snapshot = reviewText ? Buffer.allocUnsafe(item.size) : null;

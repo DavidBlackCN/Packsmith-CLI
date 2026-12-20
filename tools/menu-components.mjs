@@ -349,7 +349,9 @@ export function renderInput(props = {}) {
 
 export function renderProgress(props) {
   const ui = layout(props);
-  return ui.finish([...ui.header(null, props.target), '',
+  const seconds = props.elapsed ?? 0;
+  const elapsed = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  return ui.finish([...ui.header(null, props.target), ui.dim(ui.shorten('已用时 ' + elapsed)), '',
     ...wrap(field(props.title), ui.size - 2).map(line => ui.hot('… ' + line)), '',
     ...ui.keys([['Esc', '取消'], ['Ctrl+C', '退出']])]);
 }

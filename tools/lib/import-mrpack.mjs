@@ -161,7 +161,9 @@ export async function importMrpack(root, target, pack, confirm, options = {}) {
       requireSuccess(await pakku(root, dir, ['--yes', 'fetch'], { ...options, capture: true }));
       await validateDownloads(dir, pack.index.files);
     }
-    await exportPakku(root, dir, options);
+    const noServer = !pack.overrides.some(name => name.startsWith('server-overrides/')) &&
+      !Object.values(projects).some(rule => rule.side === 'SERVER');
+    await exportPakku(root, dir, { ...options, noServer });
     const packs = (await filesUnder(dir, 'build/modrinth')).filter(name => name.endsWith('.mrpack'));
     if (packs.length !== 1) throw new Error('Pakku 未生成唯一可验证的 MRPACK');
     const changedDownloads = compareExport(pack, inspectArchive(await fs.readFile(await safePath(dir, packs[0])), 'modrinth'));

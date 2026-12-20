@@ -13,7 +13,7 @@ test('Modrinth 名称保留空格，多个结果保留作者和类型。选定�
     calls.push(url.pathname);
     if (url.pathname.endsWith('/search')) {
       assert.equal(url.searchParams.get('query'), 'Fresh Stars');
-      assert.deepEqual(JSON.parse(url.searchParams.get('facets')), [['project_type:mod', 'project_type:resourcepack', 'project_type:shader']]);
+      assert.deepEqual(JSON.parse(url.searchParams.get('facets')), [['project_type:mod', 'project_type:resourcepack', 'project_type:shader', 'project_type:datapack']]);
       return Response.json({ hits: [
         { project_id: 'M', project_type: 'mod', title: 'Fresh Stars', author: 'Amy' },
         { project_id: 'RP', project_type: 'resourcepack', title: 'Fresh Stars', author: 'Jay' },
@@ -41,6 +41,46 @@ test('Modrinth 名称保留空格，多个结果保留作者和类型。选定�
     ['r2', 'RESOURCE_PACK'], ['r1', 'RESOURCE_PACK'], ['beta', 'RESOURCE_PACK'],
   ]);
   assert.deepEqual(calls, ['/v2/search', '/v2/project/RP/version']);
+});
+
+test('Higher Heights 同 ID 可选 Mod 或数据包，按 datapack 和 MC 版本筛选 ZIP，不能误用 Fabric 文件', async () => {
+  const p = { project_type: 'mod', id: 'neXxXU3U', title: 'Higher Heights', loaders: ['fabric', 'datapack'] };
+  const zip = { ...version, project_id: p.id, loaders: ['datapack'] };
+  const jar = { ...zip, id: 'jar', loaders: ['fabric'], files: [{ ...archive, filename: 'mod.jar' }] };
+  const options = { fetchImpl: async url => {
+    if (url.pathname.endsWith('/search')) return Response.json({ hits: [
+      { project_id: p.id, project_type: 'mod', title: p.title, categories: ['utility', ...p.loaders] },
+      { project_id: 'pure', project_type: 'mod', categories: ['datapack'] },
+    ] });
+    if (!url.pathname.endsWith('/version')) return Response.json(p);
+    assert.ok(['["datapack"]', '["fabric"]'].includes(url.searchParams.get('loaders')));
+    return Response.json([zip, jar, { ...zip, id: 'bad', loaders: ['fabric'] }, { ...zip, id: 'old', game_versions: ['1.20'] },
+      { ...zip, id: 'other', loaders: ['minecraft'] }, { ...zip, id: 'none', loaders: [] }]);
+  } };
+  const matches = await searchProjects('modrinth', p.title, options);
+  assert.deepEqual(matches.map(m => m.type), ['MOD', 'DATA_PACK', 'DATA_PACK']);
+  const byId = await searchProjects('modrinth', p.id, { ...options, type: 'DATA_PACK' });
+  assert.deepEqual(byId.map(m => m.type), ['DATA_PACK']);
+  const both = await listCompatibleReleases('modrinth', p.id, lock, options);
+  assert.deepEqual(both.releases.map(r => [r.projectType, r.versionId]), [['MOD', 'jar'], ['DATA_PACK', 'r1']]);
+  const result = await listCompatibleReleases('modrinth', 'https://modrinth.com/datapack/higher-heights-datapack',
+    { ...lock, loaders: {} }, options);
+  assert.deepEqual(result.releases.map(r => r.versionId), ['r1']);
+  assert.equal(result.type, 'DATA_PACK');
+});
+
+test('CurseForge 数据包按 6945 类别和游戏版本查询，不传实例加载器', async () => {
+  const opts = { curseforgeKey: 'fixture', fetchImpl: async url => {
+    if (url.pathname.endsWith('/search')) {
+      assert.equal(url.searchParams.get('classId'), '6945');
+      return Response.json({ data: [{ id: 7, gameId: 432, classId: 6945, slug: 'world', name: 'World' }] });
+    }
+    assert.equal(url.searchParams.has('modLoaderType'), false);
+    return Response.json({ data: [{ id: 10, modId: 7, fileName: 'heights.zip', fileLength: 25, gameVersions: ['1.21.1'],
+      hashes: [{ algo: 1, value: 'a'.repeat(40) }] }] });
+  } };
+  const result = await listCompatibleReleases('curseforge', 'https://www.curseforge.com/minecraft/data-packs/world', lock, opts);
+  assert.deepEqual(result.releases.map(r => [r.projectType, r.loaders]), [['DATA_PACK', ['datapack']]]);
 });
 
 test('Modrinth 项目主页限定类型，光影的 Iris 标签不参与 Mod 加载器匹配', async () => {

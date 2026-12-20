@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import { applyPrepared, prepareSelection, readProposalFeatures } from './lib/apply.mjs';
-import { approvalFacts, printReview, printSelection } from './lib/command-output.mjs';
+import { approvalFacts, printReview, printSelection, withStageLog } from './lib/command-output.mjs';
 import { readCurrentReview, readManifest, reviewIntake } from './lib/review.mjs';
 import { reviewDirectory } from './lib/review-records.mjs';
 import { dependencyPreviewFromMenu, reviewDependencyOptions } from './menu-review-dependencies.mjs';
@@ -133,7 +133,7 @@ async function runPreviews(root, target, review, ui, ensurePakku, status, prepar
     })) continue;
     if (!await ensurePakku()) continue;
     status('progress', '正在复核并应用批准的预览，随后构建 ' + field(target.id) + '…');
-    const applied = await applyPrepared(root, target, preview.id);
+    const applied = await withStageLog(onStage => applyPrepared(root, target, preview.id, onStage), ui.write);
     printSelection(target, applied, false, ui.write, preview.id);
     return true;
   }

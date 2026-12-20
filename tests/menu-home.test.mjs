@@ -32,9 +32,10 @@ test('首页只读本地，区分待选、尚未采集、锁内为零和损坏�
   assert.match(await show(target), /实机 Mod +1 个文件[\s\S]*实例 Mod +0 个/);
   await save('.intake/current/manifest.json',{});
   assert.match(await show(target), /采集清单 +读取失败/);
-  const projects = ['MOD','MOD','SHADER','RESOURCE_PACK','SHADER','SHADER'].map(type => ({ type }));
+  const projects = ['MOD','MOD','SHADER','RESOURCE_PACK','SHADER','SHADER','DATA_PACK'].map(type => ({ type }));
   await save(target.path+'/pakku-lock.json', { ...lock, projects });
   const dependencies = await show(target, 5);
+  assert.match(dependencies, /数据包 +1 个/);
   assert.match(dependencies, /实例 Mod +2 个[\s\S]*资源包 +1 个[\s\S]*光影 +3 个/);
   assert.match(dependencies, /Demo 1 +Minecraft +1\.20\.1 +│ +fabric 0\.1/);
   await save(target.path+'/pakku-lock.json', { ...lock, projects: null });

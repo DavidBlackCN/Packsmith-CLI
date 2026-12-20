@@ -235,6 +235,15 @@ try {
   assert.deepEqual(report.dependencies, { minecraft: '1.20.1', 'fabric-loader': '0.16.14' });
   assert.deepEqual(report.artifacts.map(file => file.kind), fresh.artifacts);
   console.log('新建的空实例已登记，首次构建的 MRPACK 和服务端 ZIP 验证通过。');
+  const client = { ...fresh, artifacts: ['modrinth'] };
+  await writeJson(workspaceFile, { targets: [primary, other, client] });
+  const log = cli('build', '--target', client.id);
+  assert.match(log, /跳过服务端包[\s\S]*Pakku 已导出 modrinth[\s\S]*校验归档/);
+  const clientBuild = (await fs.readdir(output)).find(name => name !== build);
+  const clientReport = await readJson(path.join(output, clientBuild, 'build-report.json'));
+  assert.deepEqual(clientReport.artifacts.map(file => file.kind), client.artifacts);
+  assert.deepEqual(clientReport.uncollected, []);
+  console.log('纯客户端实例仅生成 MRPACK，未额外导出服务端 ZIP。');
   await verifyMixedFeature(root, primary, cli, snapshot);
   await verifyMigration(runMenu, cli, primary);
   await verifyApprovedFeature(root, primary, other, cli, reviewFromMenu);

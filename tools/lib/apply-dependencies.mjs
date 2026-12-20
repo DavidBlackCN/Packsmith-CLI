@@ -1,14 +1,15 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { dependencyKinds } from './dependency-catalog.mjs';
 import { enrichJarFingerprints } from './intake-scan.mjs';
 import { fabricReview } from './fabric-dependencies.mjs';
-import { pakku, requireSuccess } from './pakku.mjs';
+import { distributionSide, pakku, projectRules, requireSuccess } from './pakku.mjs';
 import { field } from './terminal.mjs';
 import { readJson, safePath } from './workspace.mjs';
 
 const platforms = ['modrinth', 'curseforge'];
-export const managedTypes = ['MOD', 'RESOURCE_PACK', 'SHADER'];
+export const managedTypes = Object.keys(dependencyKinds);
 const algorithms = ['sha512', 'sha256', 'sha1'];
 const fileId = release => String(release.versionId ?? release.fileId ?? '');
 const key = (platform, id) => platform + ':' + id;
@@ -28,23 +29,6 @@ function projectIndex(lock) {
   return { byId, byPlatform };
 }
 
-export function projectRules(config, project) {
-  // Pakku matches IDs, slugs and aliases literally, and ignores case and whitespace for display names.
-  const normalize = value => value.toLowerCase().replace(/\s/g, '');
-  const ids = Object.values(project.id ?? {}).filter(id => id != null).map(String);
-  const keys = new Set([...ids, ...Object.values(project.slug ?? {})]);
-  const names = Object.values(project.name ?? {}).map(normalize);
-  let aliases = project.aliases ?? [];
-  const rules = [];
-  for (const [key, rule] of Object.entries(config.projects ?? {})) {
-    const alias = Array.isArray(aliases) && aliases.includes(key);
-    if (!key.trim() || (!keys.has(key) && !alias && !names.includes(normalize(key)))) continue;
-    rules.push({ ...rule, key });
-    aliases = rule.aliases ?? aliases;
-  }
-  return rules;
-}
-
 function sideSync(config, old, current) {
   if (old.side === current.side || !['CLIENT', 'SERVER', 'BOTH'].includes(current.side)) return;
   const rules = projectRules(config, old).filter(rule => rule.side != null);
@@ -53,11 +37,13 @@ function sideSync(config, old, current) {
     only: isDeepStrictEqual({ ...old, side: current.side }, current) };
 }
 
-export function describeLockedProject(project) {
+export function describeLockedProject(project, config, rules) {
   if (!project) return null;
+  const lockSide = project.side ?? 'BOTH';
+  const side = config ? distributionSide(config, project, rules) : lockSide;
   return {
     pakkuId: project.pakku_id, name: Object.values(project.name ?? project.slug ?? {})[0] ?? project.pakku_id,
-    type: project.type, projects: project.id, side: project.side ?? 'BOTH', links: project.pakku_links ?? [],
+    type: project.type, projects: project.id, side, ...(side !== lockSide && { lockSide }), links: project.pakku_links ?? [],
     files: (project.files ?? []).map(f => ({
       platform: f.type, projectId: String(f.parent_id ?? project.id?.[f.type] ?? ''), fileId: String(f.id),
       fileName: f.file_name, size: f.size, hashes: f.hashes ?? {},
@@ -149,7 +135,9 @@ function verifyLockedRelease(project, platform, release, item, lock) {
       file.hashes?.[required]?.toLowerCase() !== item[required] ||
       algorithms.some(a => file.hashes?.[a] && item[a] && file.hashes[a].toLowerCase() !== item[a]) ||
       (file.mc_versions?.length && !file.mc_versions.some(v => lock.mc_versions.includes(v))) ||
-      (project.type === 'MOD' && file.loaders?.length && !file.loaders.some(v => Object.hasOwn(lock.loaders, v)))) {
+      (project.type === 'MOD' && file.loaders?.length && !file.loaders.some(v => Object.hasOwn(lock.loaders, v))) ||
+      (project.type === 'DATA_PACK' && platform === 'modrinth' &&
+        (!file.loaders?.includes('datapack') || !file.mc_versions?.some(v => lock.mc_versions.includes(v))))) {
     throw new Error('Pakku 未锁定已审查的兼容发布文件：' + platform + '/' + release.projectId + ':' + fileId(release));
   }
 }
@@ -260,7 +248,7 @@ async function summarize(before, after, requests, lock, config, options) {
   }
   const seen = new Set(), changes = [];
   function record(kind, direct, old, current, sync) {
-    const a = describeLockedProject(old), b = describeLockedProject(current);
+    const a = describeLockedProject(old, config), b = describeLockedProject(current, config);
     changes.push({ kind, direct, name: (b ?? a).name, before: a, after: b, ...(sync && { sideSync: sync }) });
   }
   for (const project of after.byId.values()) {

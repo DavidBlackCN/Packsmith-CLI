@@ -1,7 +1,23 @@
 import path from 'node:path';
 import { changeNames, comparisonCounts, inventoryCounts } from './intake-report.mjs';
 import { reviewDirectory } from './review-records.mjs';
-import { field, terminal } from './terminal.mjs';
+import { field, isCI, terminal } from './terminal.mjs';
+
+export async function withStageLog(action, write = console.log) {
+  const start = Date.now();
+  const style = terminal();
+  let stage;
+  const report = () => {
+    const seconds = Math.floor((Date.now() - start) / 1000);
+    if (stage) write(style.progress(field(stage) + (seconds ? '  ·  已用时 ' + seconds + ' 秒' : '')));
+  };
+  const timer = process.stdout.isTTY && !isCI() ? setInterval(report, 15000) : undefined;
+  try {
+    return await action(text => { stage = text; report(); });
+  } finally {
+    clearInterval(timer);
+  }
+}
 
 const sides = { common: '公共', client: '客户端', server: '服务端' };
 const actions = { add: '新增', update: '更新', remove: '移除' };
@@ -119,7 +135,8 @@ export function printReview(target, review, write = console.log, { compact = fal
 function describeRelease(endpoint) {
   if (!endpoint) return '无';
   const files = endpoint.files.map(file => field(file.platform) + '/' + field(file.fileId) + ' (' + field(file.fileName) + ')');
-  return field(endpoint.side) + ' ' + files.join('、');
+  const source = endpoint.lockSide ? '（pakku.json 覆盖锁内 ' + field(endpoint.lockSide) + '）' : '';
+  return (endpoint.type === 'DATA_PACK' ? '数据包  ' : '') + field(endpoint.side) + source + ' ' + files.join('、');
 }
 
 const fileAction = change => change.before === null ? '新增' : change.after === null ? '移除' : '修改';

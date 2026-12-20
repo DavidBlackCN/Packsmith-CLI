@@ -68,6 +68,21 @@ function native({ downloaded = bytes, output = original, exported = overrides, l
   } };
 }
 
+test('导入时仅验证 MRPACK，客户端内容跳过服务端下载，原包的服务端覆盖文件仍须验证', async t => {
+  const { root, file } = await fixture(t);
+  for (const exported of [{}, overrides]) {
+    await fs.writeFile(file, zip(original, exported));
+    const pack = await inspectMrpack(file);
+    const { execute } = native({ exported });
+    await importMrpack(root, target, pack, async () => false, {
+      execute(java, args, options) {
+        if (args.includes('export')) assert.equal(args.includes('--no-server'), exported !== overrides);
+        return execute(java, args, options);
+      },
+    });
+  }
+});
+
 test('原生锁、实际下载字节、侧别及全部覆盖重导出验证后才登记，缓存不进正式工程', async t => {
   const { root, file } = await fixture(t);
   const pack = await inspectMrpack(file);

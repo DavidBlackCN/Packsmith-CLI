@@ -5,7 +5,7 @@ import { loadWorkspace, selectTarget } from './lib/workspace.mjs';
 
 const help = 'pnpm mp migration --from <实例 ID> --mc <版本> --loader <名称> --loader-version <版本> [--offline] [--json]';
 const sides = { common: '公共', client: '客户端', server: '服务端' };
-const kinds = { jar: '自有 JAR', resourcepack: '材质包', shaderpack: '光影', script: '脚本', config: '配置', resource: '资源' };
+const kinds = { jar: '自有 JAR', resourcepack: '材质包', shaderpack: '光影', datapack: '本地数据包', script: '脚本', config: '配置', resource: '资源' };
 
 function printMigration(report) {
   const { source, spec, available, missing, manual, files, settings, unmapped } = report;

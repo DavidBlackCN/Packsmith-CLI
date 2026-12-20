@@ -220,7 +220,7 @@ export async function reviewIntake(root, target, { offline = false, curseforgeKe
       sourceSha256: sourceFingerprint(info, target) },
     items, conflicts, issues,
   };
-  review.missingLocked = missingLockedProjects(info.lock, items);
+  review.missingLocked = missingLockedProjects(info.lock, items, info.config);
   review.missingConfigs = missingConfigs(info, target, items);
   review.summary = summarizeIntake(manifest, review);
   await publish(root, manifest, review);

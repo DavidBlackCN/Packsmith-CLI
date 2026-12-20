@@ -10,7 +10,7 @@ export const homeActions = [
   { label: '检查与构建', detail: '检查实例，导出整合包或查看最近的产物', keywords: 'check build' },
   { label: '提交改动', detail: '使用 czg 提交 Git 暂存区的改动', keywords: 'git commit' },
   { label: '管理工程', detail: '新建、导入或迁移实例，管理多实例依赖', keywords: 'target mrpack migrate 切换 登记 默认 停止维护 批量' },
-  { label: '管理当前实例', detail: '管理 Mod、资源包、光影和配置', keywords: 'mod add update remove shader resourcepack 依赖 config 导入配置' },
+  { label: '管理当前实例', detail: '管理 Mod、资源包、光影、数据包和配置', keywords: 'mod add update remove shader resourcepack datapack 依赖 config 导入配置' },
 ];
 
 // Read only the local index, package metadata and the last intake manifest.
@@ -18,7 +18,7 @@ export const homeActions = [
 export async function homeState(root, workspace, target) {
   const json = async file => readJson(await safePath(root, file));
   const pending = target ? '读取失败' : '待选择';
-  let mods = pending, packs = pending, shaders = pending, game = pending, loader = pending, name = pending;
+  let mods = pending, packs = pending, shaders = pending, dataPacks = pending, game = pending, loader = pending, name = pending;
   let source = '尚未采集', count = source, jars = source;
   let hasIntake = false;
   let staged = '未读取';
@@ -30,6 +30,7 @@ export async function homeState(root, workspace, target) {
       mods = projects('MOD');
       packs = projects('RESOURCE_PACK');
       shaders = projects('SHADER');
+      dataPacks = projects('DATA_PACK');
       game = lock.mc_versions.join(' / ');
       loader = Object.entries(lock.loaders).map(([key, v]) => key + ' ' + v).join(' / ') || '未声明';
       name = config.name + ' ' + config.version;
@@ -80,7 +81,7 @@ export async function homeState(root, workspace, target) {
       [['已暂存', staged], ['提交范围', '仅暂存区'], ['提交助手', 'czg'], ['推送', '手动']],
       [['已登记', workspace ? workspace.targets.length + ' 个实例' : '读取失败'],
         ['默认实例', workspace?.defaultTarget ?? '未设置'], destination, ['产物', artifacts]],
-      [locked, ['资源包', packs], ['光影', shaders], destination],
+      [locked, ['资源包', packs], ['光影', shaders], ['数据包', dataPacks]],
     ],
   };
 }

@@ -1,12 +1,11 @@
 import { dependencyReviewText, printDependencyChanges } from './lib/command-output.mjs';
-import { listCompatibleReleases, searchProjects } from './lib/dependency-catalog.mjs';
+import { dependencyKinds as kinds, listCompatibleReleases, searchProjects } from './lib/dependency-catalog.mjs';
 import { applyDirectDependencies, listLockedDependencies, prepareDirectDependencies } from './lib/direct-dependencies.mjs';
 import { field } from './lib/terminal.mjs';
 import { MenuCancelled } from './menu-ui.mjs';
 import { checkUpdates } from './lib/dependency-updates.mjs';
 
 const platformNames = { modrinth: 'Modrinth', curseforge: 'CurseForge' };
-const kinds = { MOD: 'Mod', RESOURCE_PACK: '资源包', SHADER: '光影' };
 const sides = { BOTH: '两端', CLIENT: '客户端', SERVER: '服务端' };
 const version = file => file.version || file.displayName || file.fileName;
 
@@ -37,7 +36,9 @@ export async function runTask(ui, title, action) {
 }
 
 export async function chooseProject(ui, context, matches, input) {
-  const index = await ui.choose('选择项目  ·  ' + input, matches.map(p => p.name), {
+  const labels = matches.map(p => matches.some(other => other.id === p.id && other.type !== p.type)
+    ? p.name + '  ·  ' + kinds[p.type] : p.name);
+  const index = await ui.choose('选择项目  ·  ' + input, labels, {
     section: 'DEP RESULTS', context, descriptions: matches.map(p => ({
       detail: [p.author || '未知作者', platformNames[p.platform], kinds[p.type]].join('  ·  '),
       meta: ['项目 ID  ' + p.id, p.slug].filter(Boolean),
@@ -62,12 +63,12 @@ async function pickVersions(ui, context, lock, platform, inputs, project, option
     }
     const needsChoice = !project && !(page.matches.length === 1 && page.matches[0].exact);
     if (!page.selected) {
-      if (project) page.selected = page.input;
+      if (project) page.selected = { platform, id: page.input, name: project.name, type: project.type };
       else if (needsChoice) page.selected = await chooseProject(ui, context, page.matches, page.input);
       else page.selected = page.matches[0];
       if (!page.selected) { i--; continue; }
     }
-    if (!page.catalog || (needsChoice && page.catalog.id !== page.selected.id)) {
+    if (!page.catalog || page.catalog.id !== page.selected.id || page.catalog.type !== page.selected.type) {
       page.catalog = await runTask(ui, '正在查询兼容版本  ·  ' + field(page.selected.name ?? page.input), signal =>
         listCompatibleReleases(platform, page.selected, lock, { ...options, signal }));
       if (!page.catalog) {
@@ -89,7 +90,7 @@ async function pickVersions(ui, context, lock, platform, inputs, project, option
           ...(current ? ['当前  ' + current.fileName] : []),
           [kinds[type], r.channel === 'release' ? '稳定版' : r.channel, r.date?.slice(0, 10)].filter(Boolean).join('  ·  '),
           'Minecraft  ' + r.gameVersions.join('、'),
-          ...(type === 'MOD' ? ['加载器  ' + r.loaders.join('、')] : []),
+          ...(['MOD', 'DATA_PACK'].includes(type) ? ['加载器  ' + r.loaders.join('、')] : []),
           '项目 ID  ' + id, '发布 ID  ' + (r.versionId ?? r.fileId),
         ] })),
       });
@@ -278,7 +279,7 @@ export async function menuDependencies(root, target, ui, ensurePakku, options = 
     const index = await ui.choose('管理当前实例', ['添加依赖', '检查更新', ...Object.values(kinds), '配置管理'], {
       section: 'INST DEPS', context: context + '  ·  已锁定 ' + projects.length + ' 个依赖',
       descriptions: [
-        { detail: '按名称、链接或 ID 添加 Mod、资源包或光影',
+        { detail: '按名称、链接或 ID 添加 Mod、资源包、光影或数据包',
           meta: ['Minecraft  ' + lock.mc_versions.join('、'), '加载器  ' + Object.keys(lock.loaders).join('、'),
             '平台  ' + (platformNames[lock.target] ?? 'Modrinth、CurseForge')] },
         { detail: '检查兼容的稳定版，跳过已固定的项目。', meta: ['可选择部分或全部更新，确认后写入锁文件。'] },

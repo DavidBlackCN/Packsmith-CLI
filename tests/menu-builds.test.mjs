@@ -56,6 +56,20 @@ test('批量选择与当前实例独立，取消时不安装工具，逐个报�
   assert.match(logs.at(-1), /失败：neo、fabric/);
 });
 
+test('批量构建中取消会停止后续实例，进度页指向正在构建的实例', async () => {
+  const logs = [];
+  await buildsFromMenu('.', workspace, targets[0], never, {
+    choose: () => 4, chooseMany: () => [1, 0],
+    progress(title, action, { instance }) {
+      assert.equal(instance, 'neo');
+      assert.match(title, /1\/2  正在构建 neo/);
+      return null;
+    },
+    status: (_, text) => logs.push(text), error: never, write: never,
+  }, () => true);
+  assert.deepEqual(logs, ['已取消构建 neo']);
+});
+
 test('取消安装后保留多选项目，返回检查与构建，不执行构建', async () => {
   const actions = [4, null];
   let rounds = 0;

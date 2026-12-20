@@ -17,6 +17,7 @@ function fileKind(name) {
   if (/\.jar$/i.test(name)) return 'jar';
   if (/^resourcepacks\//i.test(name)) return 'resourcepack';
   if (/^shaderpacks\//i.test(name)) return 'shaderpack';
+  if (/^datapacks\//i.test(name)) return 'datapack';
   if (/^(?:scripts|kubejs\/(?:client|server|startup)_scripts)\//i.test(name) || /\.(?:[cm]?js|zs|kts)$/i.test(name)) return 'script';
   if (/^(?:config\/|defaultconfigs\/|options\.txt$)/i.test(name) || /\.(?:toml|cfg|properties)$/i.test(name)) return 'config';
   return 'resource';
@@ -26,6 +27,7 @@ const fileReview = {
   jar: '核对 JAR 的游戏版本、加载器、前置依赖和运行侧别。',
   resourcepack: '核对材质包格式和资源路径。仅供客户端使用的文件应放在客户端覆盖目录。',
   shaderpack: '核对光影加载器和游戏版本。确认是否只需向客户端分发。',
+  datapack: '核对数据包格式、游戏版本和加载位置。复制文件不会自动启用数据包。',
   script: '核对脚本 API、事件名和引用的物品或配方 ID。',
   config: '核对新版配置键、默认值和生效侧别。',
   resource: '核对文件格式、游戏路径和生效侧别。',
@@ -161,6 +163,7 @@ function migrateRules(plan, lock, changes) {
     const side = row.project.rules.find(rule => rule.side)?.side;
     if (side || row.project.side !== 'BOTH') {
       rules[id] = { side: side ?? row.project.side };
+      if (change.after.side !== rules[id].side) change.after.lockSide = change.after.side;
       change.after.side = rules[id].side;
     }
   }

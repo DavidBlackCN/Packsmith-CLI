@@ -227,7 +227,7 @@ async function prepareFeatures(root, context, features, selection) {
   }
 }
 
-export async function applyPrepared(root, target, id) {
+export async function applyPrepared(root, target, id, onStage) {
   if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) throw new Error('请用 --prepared 指定已核对的完整预览编号');
   const directory = await safePath(root, '.work/prepared/' + id);
   const raw = await fs.readFile(await safePath(directory, 'plan.json'));
@@ -256,7 +256,7 @@ export async function applyPrepared(root, target, id) {
   }
   const { alreadyApplied } = await publishChanges(root, target, await safePath(directory, 'after'), plan.changes, verified);
   try {
-    const { out } = await build(root, target);
+    const { out } = await build(root, target, { onStage });
     return { plan, alreadyApplied, out };
   } catch (error) {
     const state = alreadyApplied ? `${target.path} 已包含批准的改动，重新构建失败` : `批准的文件已写入 ${target.path}，构建失败`;

@@ -5,7 +5,7 @@ import { selectTarget } from './lib/workspace.mjs';
 import { runTask } from './menu-dependencies.mjs';
 
 const sides = { common: '公共', client: '客户端', server: '服务端' };
-const kinds = { jar: '本地 JAR', resourcepack: '材质包', shaderpack: '光影', script: '脚本', config: '配置', resource: '其他资源' };
+const kinds = { jar: '本地 JAR', resourcepack: '材质包', shaderpack: '光影', datapack: '本地数据包', script: '脚本', config: '配置', resource: '其他资源' };
 const fileLabel = file => kinds[file.kind] + '  ·  ' + sides[file.side] + '  ' + file.destination;
 
 function reviewItems(plan) {

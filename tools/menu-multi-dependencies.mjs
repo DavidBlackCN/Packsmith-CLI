@@ -1,24 +1,23 @@
 import { dependencyReviewText, printDependencyChanges } from './lib/command-output.mjs';
-import { searchProjects } from './lib/dependency-catalog.mjs';
+import { dependencyKinds as kinds, searchProjects } from './lib/dependency-catalog.mjs';
 import { applyMultiDependencies, compareDependencies, describeComparison, prepareMultiDependencies } from './lib/multi-dependencies.mjs';
 import { field } from './lib/terminal.mjs';
 import { chooseProject, confirmRuntime, ruleText, runTask } from './menu-dependencies.mjs';
 
 const platforms = { modrinth: 'Modrinth', curseforge: 'CurseForge' };
-const kinds = { MOD: 'Mod', RESOURCE_PACK: '资源包', SHADER: '光影' };
 
 function projectView(row, instances) {
   const { status, entries: installed } = describeComparison(row, instances);
-  const entries = new Map(installed.map(e => [e.target, e.files]));
+  const entries = new Map(installed.map(e => [e.target, e]));
   const meta = instances.flatMap(({ target }) => {
-    const files = entries.get(target.id);
+    const { files, side } = entries.get(target.id) ?? {};
     if (!files) return target.id + '  ·  未安装';
-    return files.length ? files.flatMap(f => [target.id + '  ·  ' + f.fileId, '  ' + f.fileName]) :
+    return files.length ? files.flatMap(f => [target.id + '  ·  ' + f.fileId + '  ·  ' + side, '  ' + f.fileName]) :
       target.id + '  ·  缺少平台文件';
   });
   const partial = status === 'partial', same = status === 'same';
   const state = partial ? entries.size + '/' + instances.length : status === 'missing-file' ? '缺文件' : same ? '版本相同' : '版本不同';
-  return { row, partial, same, label: state + '  ' + row.name,
+  return { row, partial, same, label: state + '  ' + row.name + (row.type === 'DATA_PACK' ? '  ·  数据包' : ''),
     description: { detail: [kinds[row.type], platforms[row.platform], row.id].join('  ·  '), meta } };
 }
 

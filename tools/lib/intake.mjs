@@ -18,7 +18,7 @@ async function localReview(root, target, manifest) {
     const items = manifest.items.map(item => ({ path: item.path, kind: item.kind, comparison: compare(item) }));
     return {
       target: { ...target, mcVersions: info.lock.mc_versions, loaders: info.lock.loaders },
-      items, offline: true, missingLocked: missingLockedProjects(info.lock, items),
+      items, offline: true, missingLocked: missingLockedProjects(info.lock, items, info.config),
       missingConfigs: missingConfigs(info, target, items),
     };
   } catch (error) {

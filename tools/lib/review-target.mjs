@@ -1,3 +1,5 @@
+import { distributionSide } from './pakku.mjs';
+
 const algorithms = ['sha512', 'sha256', 'sha1'];
 const platforms = ['modrinth', 'curseforge'];
 const overrideRules = { common: 'overrides', client: 'client_overrides', server: 'server_overrides' };
@@ -13,14 +15,14 @@ export function isTargetMod(destination, config) {
   return name.endsWith('.jar') && (name.startsWith('mods/') || name.startsWith(modsRoot + '/'));
 }
 
-function lockComparison(lock) {
+function lockComparison(lock, config) {
   const byHash = new Map();
   const byProject = new Map();
   for (const project of lock.projects ?? []) {
-    const kind = { MOD: 'mod', RESOURCE_PACK: 'resourcepack', SHADER: 'shaderpack' }[project.type];
+    const kind = { MOD: 'mod', RESOURCE_PACK: 'resourcepack', SHADER: 'shaderpack', DATA_PACK: 'datapack' }[project.type];
     if (!kind) continue;
     const lockedPlatforms = [...new Set((project.files ?? []).map(f => f.type))];
-    const side = { BOTH: 'common', CLIENT: 'client', SERVER: 'server' }[project.side] ?? null;
+    const side = { BOTH: 'common', CLIENT: 'client', SERVER: 'server' }[distributionSide(config, project)] ?? null;
     const files = (project.files ?? []).map(file => ({
       pakkuId: project.pakku_id, lockedPlatforms,
       side,
@@ -44,7 +46,7 @@ function lockComparison(lock) {
       // A multiplatform project can have an ID on both services but a file on only one.
       const details = platformFiles.length ? platformFiles : files;
       const fallback = { pakkuId: project.pakku_id, lockedPlatforms, side, platform, projectId: String(id), fileId: null, fileName: null };
-      for (const file of details.length ? details : [fallback]) append(byProject, platform + ':' + id, file);
+      for (const file of details.length ? details : [fallback]) append(byProject, kind + ':' + platform + ':' + id, file);
     }
   }
 
@@ -66,7 +68,7 @@ function lockComparison(lock) {
       if (releases[platform]?.status !== 'exact') continue;
       const release = releases[platform].release;
       const releaseId = release.versionId ?? release.fileId;
-      for (const file of byProject.get(platform + ':' + release.projectId) ?? []) {
+      for (const file of byProject.get(item.kind + ':' + platform + ':' + release.projectId) ?? []) {
         matches.push({ ...file, matchedBy: 'project-id', matchedPlatform: platform,
           matchedProjectId: String(release.projectId), releaseId,
           sameReleaseId: file.platform === platform && file.fileId != null && releaseId != null
@@ -78,7 +80,7 @@ function lockComparison(lock) {
 }
 
 export function createTargetComparison(info, target) {
-  const compareLock = lockComparison(info.lock);
+  const compareLock = lockComparison(info.lock, info.config);
   const byPath = new Map();
   const localJarsByHash = new Map();
   const prefix = target.path + '/';
